@@ -93,6 +93,70 @@ The harness builds and signs a disposable host `.app` and nested `.xpc`, checks 
 
 **Not yet the production worker:** the service currently accepts only a synthetic test operation, not `read_note` or `write_note`. The Node gateway still uses the bundled Node MCP notes executable, and `MCP_SANDBOX=required` on macOS remains unsupported/fail-closed. After native XPC acceptance, the next step is the bounded, authorization-checked Node→host→XPC request bridge, secure workspace provisioning, and real MCP read/write tests. Build-system and signing policy remain experimental; an Xcode project may be preferable to manual app packaging for shipping.
 
+## Phase 2a — bounded native note operations (experimental)
+
+**Previous gate on Mac PASSED:** I ran `npm run mcp:mac-xpc-probe` and verified that the signed host app connected to a separately sandboxed native XPC service with a distinct process PID. A readable user-owned host marker and a reachable loopback TCP endpoint were both denied **with OS permission errors** from inside the worker; its temporary-file write/cleanup succeeded. This demonstrates real OS-enforced isolation of the diagnostic XPC service. It does not prove the complete MCP tool path.
+
+**Next on-device gate:** `npm run mcp:mac-xpc-notes` compiles/signs an **additional independent native XPC notes worker**, which exposes fixed `write_note` and `read_note` operations to the experimental host and a test-only `cleanup_test_note`. The test exchanges a hard-coded non-secret note, verifies identical bytes returned through XPC, attempts a traversal read, and cleans the synthetic file. The worker is signed with `com.apple.security.app-sandbox` and no network entitlements. The C implementation restricts names to `bbx-test-*.txt`, content to at most 2,000 bytes, and uses `openat` with `O_NOFOLLOW` and `O_EXCL` for new-file-only writes.
+
+**Strict limitation:** This deliberately operates only on synthetic files in the service's sandbox-accessible `TMPDIR`, **not** the project's demo workspace or durable notes. It has **no bridge to the Node MCP gateway**, no user approvals, no audit integration and no claim that the notes host is a complete MCP server. The earlier XPC OS isolation proof and existing Node policy/approval/audit checks remain separate. The test must pass on a real Mac before designing the Node-to-native IPC gateway or persistent workspace. No production credentials or existing audit records are needed. The native service is not yet hardened with client code-signature identity checks, and no other process should place sensitive content in this temporary test area.
+
+### Phase 2b — Experimental Node to native host to private XPC transport
+
+The **Phase 2A Mac test passed**: the separately signed App Sandbox notes worker performed a synthetic new-file write, returned exact note content, denied traversal, and removed its test file. No Node MCP or approval/audit path was exercised.
+
+`npm run mcp:mac-xpc-node-bridge` now tests a **separate bounded binary IPC** between a Node script and a signed native host executable. The host forwards only `READ`, `WRITE` and `REMOVE` synthetic note commands to the previously validated private notes XPC worker. It uses bounded, length-prefixed note bodies via **stdin**, not process command-line arguments or environment variables. The native host is unsandboxed but designed to access only its private XPC service; the OS-enforced file boundary remains in the signed XPC service. There is no shell execution or generic tool forwarding.
+
+The native worker still accepts only `bbx-test-*.txt` filenames (≤64 characters) and up to 2,000 bytes, and rejects attempts at paths outside its synthetic test namespace. The bridge smoke also attempts duplicate new-file creation, rejects a test traversal, confirms the original content is unchanged, removes the synthetic note and verifies it cannot be read afterward. The test deletes its temporary signed app bundle.
+
+**Important:** This is NOT a production MCP downstream, not durable notes storage, and not connected to `src/mcp-gateway.mjs`. This smoke deliberately bypasses human approvals and audit logs **because it can access only expendable synthetic test fixtures**; it must not be repurposed for real files. Before routing user-controlled operations, the next steps are to align policy and XPC workspace identity, use a native durable container directory, constrain client identity/signature and executable trust, enforce operator approval and authenticated audit logging, handle XPC request cancellation and uncertain write outcomes, and replay both OS-denial tests on the final service. A synchronous XPC response can block indefinitely according to [Apple's API documentation](https://developer.apple.com/documentation/xpc/xpc_connection_send_message_with_reply_sync%28_%3A_%3A%29); the test's Node process supervisor imposes a timeout and treats a timed-out write as an **unknown outcome**, not a rollback. macOS `MCP_SANDBOX=required` must remain fail-closed.
+
+### Phase 2C — Container-owned durable scratch storage (Mac acceptance pending)
+
+I ran the **Phase 2B transport acceptance on Apple Silicon** and verified every synthetic Node→native host→XPC operation: signed worker, exclusive new-file creation, exact readback, traversal and duplicate-write refusal, original note unchanged, deletion and post-deletion denial. This proves the *experimental transport only*, not MCP policy integration or real document storage.
+
+The next isolated gate runs:
+
+```sh
+npm run mcp:mac-xpc-durable
+```
+
+It compiles a **separate** Objective-C/C native XPC service (`dev.agentblackbox.xpc-durable.worker`) without changing the previously accepted temporary-file service. Using Foundation's documented `NSFileManager URLForDirectory:NSDocumentDirectory ... create:YES`, the service requests its own sandbox-managed Documents directory. It refuses the operation unless this resolves into macOS's expected `/Library/Containers/.../Data/Documents` path shape. It creates a `0700` `AgentBlackBoxScratchNotes` subfolder, rejects symlinked/non-owner/world-accessible directories, and continues to use `openat`, `O_NOFOLLOW`, `O_EXCL`, `0600` and synthetic `bbx-test-*.txt` filenames. This path is never supplied by the MCP client or Node.
+
+A first signed host process creates/reads a synthetic note and exits. A **separate native host invocation** then tries to read the same bytes, denies a duplicate write and a traversal, confirms no mutation, removes the note and rejects a post-delete read. Because `launchd` can reuse an XPC service process, this test proves continuity *across client invocations*, **not** that the worker itself restarted; an explicit worker restart acceptance must be added later. On completion the signed temporary `.app` is deleted, but macOS may retain the application sandbox's scratch directory after the test. The note is removed on the success path; a killed test can leave a harmless synthetic file in the sandbox. Never delete unrelated container data automatically.
+
+This is a deliberate **workspace authority gate**, not a workaround using App Groups or wider disk access. Apple recommends standard Documents paths inside an app's container ([Protecting user data with App Sandbox](https://developer.apple.com/documentation/security/protecting-user-data-with-app-sandbox), [Files and directories](https://developer.apple.com/documentation/technologyoverviews/files-and-directories)). Sharing a container with an unsandboxed Node process via Apple App Groups requires separately supported signing/entitlement and potentially notarization/provisioning ([Accessing files from the macOS App Sandbox](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)). This experiment **does not grant** that access.
+
+**Remaining gaps:** the real `MCP_WORKSPACE_ROOT` and signed worker's storage scope are intentionally different; they still need a matching policy and explicit data import/export, user approvals, signed-binary identity checks, audit records, cancellation/uncertain-write semantics, and final-worker file/network OS-denial tests. The Node gateway is unchanged; macOS `MCP_SANDBOX=required` continues fail-closed.
+
+### Phase 2D — Native XPC workspace identity and fail-closed policy root comparison
+
+**Phase 2C on-device passed**: I ran `npm run mcp:mac-xpc-durable` and confirmed sandbox Documents note persistence across **two separate host invocations**, exclusive creation, traversal and overwrite refusal, unchanged content after denials, deletion and post-deletion denial. It did **not** prove a native XPC service restart, MCP policy or audit controls.
+
+Next diagnostic gate, **not a production MCP configuration**:
+
+```sh
+npm run mcp:mac-xpc-authority
+```
+
+This builds an **independent** `dev.agentblackbox.xpc-authority.worker` service with the same signed App Sandbox restrictions and Documents scratch storage. A fixed `workspace_info` XPC method obtains the opened notes directory with macOS `fcntl(F_GETPATH)`. Its native host supports a special bounded `ROOT - 0` protocol frame and never uses a client-supplied filesystem path to select the worker's root. Node receives the path **in memory**, then applies `validateMacWorkspaceBinding`:
+
+- refuse a distinct or unspecified `MCP_WORKSPACE_ROOT`; do not silently map the gateway's `demo-workspace` into the worker's container
+- require canonical absolute container-owned `Data/Documents/AgentBlackBoxScratchNotes` and a private same-owner directory
+- reject symlinked or group/world-accessible directory roots
+
+The acceptance script first proves that the existing demo workspace cannot bind to native storage, then proves that an explicitly equal **synthetic test policy root** passes. Finally it reruns the native two-host persistence and denial tests. This is a workspace **comparison**, not cryptographic attestation of the worker: the actual signed native app must be verified before trusting its reported root, and same-user attackers are outside this prototype's trust assumptions. A production integration must require an independent, explicitly configured root, not accept a path simply because a worker reports it.
+
+**Gateway remains unchanged:** no real MCP tool routing, durable user document ingestion, operator approval or authenticated audit. `MCP_SANDBOX=required` continues to refuse execution on macOS. The private worker is test-only and named `bbx-test-*.txt`; the Node policy currently permits a broader set of paths, so those grammars also need harmonization before enabling actual MCP calls.
+
+### Engineering gates before enabling `MCP_SANDBOX=required` on macOS
+
+1. Complete native note XPC test using synthetic data.
+2. Design a durable, sandbox-contained workspace and explicit import/export workflow. Require the Node gateway's policy workspace to match the worker's actual data scope.
+3. Build a bounded MCP stdio/native host IPC adapter with fixed `initialize`, `tools/list`, and `tools/call` schemas, enforce message size limits, and deny direct worker access to audit keys and controller approval tokens.
+4. Exercise real MCP legacy/modern calls, read and operator-approved write, cancellations and worker crash / timeout; audit both successes and uncertain outcomes.
+5. Rerun permission-denial tests on the **final native notes worker**, reverify signatures and entitlements at launch, and reject any unsupported configuration without unsandboxed fallback. Keep the Linux sandbox tests passing.
+
 ## Phase 2 — native XPC worker architecture (not yet implemented)
 
 - Build a dedicated sandboxed XPC service inside a minimal signed macOS host app, separated from the existing unsandboxed Node control plane. Model its IPC as a fixed set of `read_note`/`write_note` operations; never forward arbitrary tool names, paths, file descriptors or commands.
