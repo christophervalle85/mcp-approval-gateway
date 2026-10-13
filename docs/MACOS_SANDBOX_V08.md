@@ -186,6 +186,76 @@ The downstream test adapter continues to speak the previously validated **legacy
 
 **Not yet production:** On-device native modern test is pending; failures in cancellation, native worker termination, crash recovery, status unknown, signer trust, final OS denial on the exact service, or explicit user document import/export still block `MCP_SANDBOX=required` on macOS. The normal `npm run mcp` launch is unchanged and cannot select this test path via an environment variable. This is a test-only in-process hook in `MCP_SANDBOX=off` mode.
 
+### Phase 3C — Native host hang and post-commit crash fault injection (Mac acceptance pending)
+
+**Phase 3B on-device accepted:** I ran `npm run mcp:mac-xpc-mcp-modern` and passed real modern MCP discovery/version and missing-metadata refusals, allowlisted native note operations, denied and approved writes, exact XPC readback, exclusive-create protection and fresh HMAC audit integrity. As with Phase 3A, all notes and audit keys were disposable synthetic test fixtures.
+
+The next opt-in diagnostic is:
+
+```sh
+npm run mcp:mac-xpc-faults
+```
+
+This uses a **separate, intentionally instrumented** `FaultBridgeHost.c` only in the test build. The **unchanged** normal `AuthorityBridgeHost.c` still has no fault injection. Node forwards a fixed `BLACKBOX_XPC_TEST_FAULT=1` flag exclusively to this diagnostic host through the synthetic-only adapter; a real user cannot select it from the normal gateway CLI. The separately sandboxed XPC service is still signed with the original restrictive entitlement. Both tests go through the real MCP gateway, actual operator approval endpoint, native service, and a fresh temporary authenticated audit log:
+
+1. `bbx-test-fault-hang-*.txt`: the diagnostic host intentionally hangs **before dispatching its XPC write**. Node's bounded subprocess supervisor terminates it; the client gets an error, the note must be absent, and the audit records **`MCP_OUTCOME_UNKNOWN`** conservatively. A missing pre-write side effect observed afterwards does not prove rollback for arbitrary future operations.
+2. `bbx-test-fault-crash-*.txt`: the worker successfully creates the synthetic note, then the diagnostic native host deliberately terminates after receiving XPC success **but before notifying Node**. The MCP client must receive an error, the synthetic note must actually exist with exact bytes, and the HMAC audit must record **`MCP_OUTCOME_UNKNOWN`**, never false success or a confidently rolled-back write.
+
+The test then reads the crash-committed synthetic note via the normal native host path to show the adapter remains available, verifies the fresh HMAC audit chain and note-content redaction, and attempts to delete only its synthetic note in `finally`. A killed test can leave disposable scratch notes; never delete existing containers or user documents automatically.
+
+**Scope and exclusions:** This is native **host** termination/hang injection, not an actual XPC **service** crash or a cancellation-after-dispatch guarantee. Still missing: a safe service-crash/lifecycle test, cancellation propagation down to the host process, independent Developer ID/Team ID verification and service identity, final-worker denied file/network regressions, user-workspace data flow, and complete Mac required-mode acceptance. `MCP_SANDBOX=required` on macOS still refuses execution.
+
+### Phase 3D — XPC SERVICE abrupt termination after a committed synthetic write (Mac acceptance pending)
+
+**Phase 3C on-device passed:** `npm run mcp:mac-xpc-faults` demonstrated that a native **host** hanging before a write leaves no note, while a native host dying **after XPC committed** leaves the synthetic note present. Both outward MCP responses were errors, and the freshly verified HMAC audit contained two `MCP_OUTCOME_UNKNOWN` outcomes without the note bodies. A subsequent native MCP read succeeded. This result is host-failure acceptance, **not** actual XPC service lifecycle acceptance.
+
+**Next acceptance command** on an Apple Silicon Mac with Xcode:
+
+```sh
+npm run mcp:mac-xpc-service-failure
+```
+
+The test signs a **separate disposable XPC worker**, `dev.agentblackbox.xpc-servicefault.worker`, with App Sandbox enabled and no network entitlement. Its source `ServiceFailureNotesService.m` is copied from the already validated worker but has one deliberately dangerous **test-only** hook: after `openat(O_CREAT|O_EXCL|O_NOFOLLOW,0600)`, writing and `fsync(file)` of a synthetic `bbx-test-xpc-crash-*.txt` file, the **XPC service process itself** calls `_exit(86)` *before its XPC reply*. This is a controlled **abrupt service exit**, not evidence of an attacker exploit, a full process crash dump or a simulated power-loss durability guarantee. The original `AuthorityNotesService.m` is unchanged.
+
+The separate `ServiceFailureBridgeHost.c` treats XPC connection interruptions/errors as a nonzero native-host exit rather than an ordinary application-level `ERR 0`. Node's synthetic test adapter therefore propagates loss of write acknowledgement up through the actual MCP gateway, and the monitor must record `MCP_OUTCOME_UNKNOWN` in a **fresh disposable HMAC audit chain**. The test requires: an outward MCP error after a real human-approved synthetic write, the exact committed note visible afterwards, a different XPC **worker PID** responding after the abrupt exit, the authenticated audit's single uncertain-write record without note content, and successful readback through the recovered native MCP path. The note is deleted through the test host in `finally`; interrupted tests may leave harmless `bbx-test-*` scratch notes in the dedicated worker container.
+
+**Scope:** This exercises one controlled service exit and relaunch in synthetic-only `MCP_SANDBOX=off`, not in-flight client cancellation, malicious process compromise, repeated crash-loop limits, independent Developer ID/Team ID signer attestation, complete filesystem/network denial on the final worker, or production macOS `MCP_SANDBOX=required`. The test uses its own temporary notes and audit log.
+
+### Phase 3E — Post-commit MCP cancellation and native-host process supervision (Mac acceptance pending)
+
+**Phase 3D PASSED on my Apple Silicon Mac:** `npm run mcp:mac-xpc-service-failure` confirmed an actual sandboxed XPC service exited after committing/fsyncing a synthetic note but before replying; real MCP returned a fail-closed error; a subsequent XPC worker with a **different PID** recovered, the exact synthetic note survived, and fresh HMAC history recorded `MCP_OUTCOME_UNKNOWN` without note content. This was controlled service termination, not malicious compromise.
+
+Run the next **isolated** acceptance:
+
+```sh
+npm run mcp:mac-xpc-cancellation
+```
+
+The separately entitled `dev.agentblackbox.xpc-cancel.worker` is an otherwise ordinary fixed, synthetic-only XPC note worker, paired with a **different test-only** `CancellationBridgeHost.c` that intentionally pauses *after* XPC successfully replies to a newly created synthetic `bbx-test-cancel-after-*.txt` note but *before* it responds to its Node parent. The native test host emits **only its PID** through stderr as a synthetic synchronization marker; the Node test adapter writes this PID to a private `0600` marker within the disposable test directory, never the note bytes.
+
+The harness uses the **real MCP gateway, operator approval controller and fresh temporary HMAC audit**. It sends an approved legacy MCP write, waits for confirmed **post-commit/pre-acknowledgement** host pause, then sends `notifications/cancelled` for the exact active request ID. The gateway's `McpPeer` closes its downstream and sends SIGTERM. The synthetic-only adapter now **tracks spawned native hosts in separate POSIX process groups** and kills those groups when the adapter receives SIGTERM, SIGINT or exits. The test checks that the identified native host actually disappears, the XPC note already committed still exists with exact bytes, and the HMAC history contains **one** `MCP_OUTCOME_UNKNOWN` error without note bodies or false success. It also checks that the now-closed gateway downstream does **not** restart unsandboxed or accept a subsequent native request.
+
+This is a *partial, specifically scoped cancellation property*, **not** an assurance that a long-running XPC service operation is itself interrupted by killing its native host. The XPC worker has completed its write before this cancellation. Tests still needed: cancellation while native XPC service is executing, crash-loop/rate control, pending approvals, trusted signed host/service identities, final worker OS-denial checks, and production document import/export. The original native workers remain unchanged and `MCP_SANDBOX=required` still refuses macOS.
+
+**Further Phase 3E hardening:** Tool calls enter the active cancellation map before asynchronous modern-protocol discovery, so a stdio cancellation during cold start cannot race into downstream dispatch. Cancellation that races a completed callback is classified as `MCP_OUTCOME_UNKNOWN`; cancellation that races operator approval remains blocked under `MCP_CANCELLED`. Additional Node tests verify the HMAC audit chain and these states.
+
+References: [MCP 2026-07-28 Cancellation](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/patterns/cancellation.mdx) requires stdio cancellation notifications and recommends no response to cancelled requests. Apple's [xpc_connection_cancel](https://developer.apple.com/documentation/xpc/xpc_connection_cancel%28_%3A%29) is **asynchronous and non-preemptive**: cancelling a host-side connection does not stop a running XPC worker handler. Full Phase 3E and macOS required-mode acceptance therefore remain blocked on a controlled in-progress native worker cancellation test.
+
+### Phase 3E in-flight diagnostic — new on-device gate (not yet accepted)
+
+The earlier Phase 3E **post-commit** scenario passed on my Mac on October 13, 2026: all nine PASS lines, including native host termination, preserved synthetic committed note, authenticated `MCP_OUTCOME_UNKNOWN` record and no unsandboxed fallback. This proves **post-commit host process supervision**, not that execution within an XPC worker was aborted.
+
+I added a separate opt-in **`--during`** path to the same synthetic-only cancellation harness. This mode uses a distinct `bbx-test-cancel-during-*.txt` note. The worker asynchronously executes a bounded delay and creates a **content-free marker in its own private Documents scratch directory** after entering native work. The harness waits for the real worker-owned marker, verifies that the target note has not yet been created, and issues MCP `notifications/cancelled` while the operation is active. The native host should die, its XPC peer should become invalid, and the experimental worker observes that invalidation on a separate event queue and cooperatively aborts its delayed write. The harness asserts removal of the worker marker, absence of the target note, `MCP_OUTCOME_UNKNOWN` in a verified HMAC audit, no false client response and no fallback.
+
+To run it on a Mac:
+
+```sh
+MCP_SANDBOX=off npm run mcp:mac-xpc-cancellation -- --during
+MCP_SANDBOX=off npm run mcp:mac-xpc-cancellation -- --during --modern
+```
+
+This experiment does not cancel arbitrary synchronous native worker operations. It specifically exercises a cooperative, asynchronous test hook; no production worker, signer trust or required-mode path is changed. Apple's [`xpc_connection_cancel` documentation](https://developer.apple.com/documentation/xpc/xpc_connection_cancel%28_%3A%29) says cancellation is asynchronous and **non-preemptive**; Apple's [synchronous reply API](https://developer.apple.com/documentation/xpc/xpc_connection_send_message_with_reply_sync%28_%3A_%3A%29) can block indefinitely. The modern [MCP stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) continues to use `notifications/cancelled` on shared stdio connections; per-request Streamable HTTP differs. Treat all dispatch-time transport loss as UNKNOWN until an externally verifiable commit/abort outcome exists. This test alone does not complete Phase 3E or enable `MCP_SANDBOX=required`.
+
 ### Engineering gates before enabling `MCP_SANDBOX=required` on macOS
 
 1. Complete native note XPC test using synthetic data.
