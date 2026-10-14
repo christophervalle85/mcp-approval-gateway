@@ -256,6 +256,31 @@ MCP_SANDBOX=off npm run mcp:mac-xpc-cancellation -- --during --modern
 
 This experiment does not cancel arbitrary synchronous native worker operations. It specifically exercises a cooperative, asynchronous test hook; no production worker, signer trust or required-mode path is changed. Apple's [`xpc_connection_cancel` documentation](https://developer.apple.com/documentation/xpc/xpc_connection_cancel%28_%3A%29) says cancellation is asynchronous and **non-preemptive**; Apple's [synchronous reply API](https://developer.apple.com/documentation/xpc/xpc_connection_send_message_with_reply_sync%28_%3A_%3A%29) can block indefinitely. The modern [MCP stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) continues to use `notifications/cancelled` on shared stdio connections; per-request Streamable HTTP differs. Treat all dispatch-time transport loss as UNKNOWN until an externally verifiable commit/abort outcome exists. This test alone does not complete Phase 3E or enable `MCP_SANDBOX=required`.
 
+### Phase 3E accepted on-device; Phase 4 signer-trust diagnostic under development
+
+**October 13, 2026 Mac acceptance:** I ran all three synthetic Phase 3E cancellation scenarios, and each passed:
+
+- Legacy `npm run mcp:mac-xpc-cancellation -- --during`: XPC worker execution marker observed before cancelling, host terminated, cooperative abort prevented note creation, audit marked `MCP_OUTCOME_UNKNOWN`, no downstream fallback.
+- Modern `npm run mcp:mac-xpc-cancellation -- --during --modern`: the same native outcome with MCP `2026-07-28` discovery/metadata checks.
+- Legacy post-commit `npm run mcp:mac-xpc-cancellation`: already-committed note survived termination; authenticated audit reported uncertainty rather than an invented rollback.
+
+These are `MCP_SANDBOX=off` synthetic tests, not production preemption or fail-safe rollback.
+
+**Next diagnostic — trust in signed bundles (not production acceptance):** I added `npm run mcp:mac-signer-trust` as a **read-only, explicit, fail-closed** verifier for a separately provisioned Developer ID-signed host and its directly nested XPC service. It requires an operator-pinned Team ID and *two distinct* signing identifiers, and verifies Apple's Developer ID Application certificate chain through a required Apple code-signing expression for each bundle; the entire nested app seal; signer metadata and hardened runtime; and the worker's minimal App Sandbox entitlement. It rejects ad-hoc bundles. It cannot change launch policy or enable required-mode macOS.
+
+```sh
+npm run mcp:mac-signer-trust -- \
+  --app /absolute/path/to/TrustedHost.app \
+  --service /absolute/path/to/TrustedHost.app/Contents/XPCServices/TrustedWorker.xpc \
+  --team-id YOUR10CHAR \
+  --host-id dev.example.trusted.host \
+  --worker-id dev.example.trusted.worker
+```
+
+**The Team ID and both signing IDs must come from a previously approved release configuration, not from the code being examined.** The current ad-hoc acceptance bundles are expected to be rejected. There is no production Developer ID distribution identity, trust manifest or live peer authentication. Even a successful static requirement validation would *not* prove Gatekeeper/notarization, runtime peer checks or OS isolation of the final worker.
+
+Official Apple guidance: [Creating distribution-signed code for macOS](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/), [TN3127 code-signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements), [code signing -R verification](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Procedures/Procedures.html), and [XPC peer team identity requirements](https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_team_identity_requirement%28_%3A_%3A%29). A future production host must also enforce peer requirements on the live XPC connection; static verification alone is insufficient.
+
 ### Engineering gates before enabling `MCP_SANDBOX=required` on macOS
 
 1. Complete native note XPC test using synthetic data.
@@ -275,3 +300,98 @@ This experiment does not cancel arbitrary synchronous native worker operations. 
 ## v0.8 release acceptance
 
 Native macOS file and network denial **from the production worker**, not merely from this probe; safe positive workspace operation; Mac required-mode MCP legacy/modern protocol tests; approvals and audit chain remain intact; the Linux sandbox tests still pass; CI and manual signature verification documented. Those claims depend on results from a real Mac.
+
+## Phase 4 — real XPC peer identity, Developer ID pending
+
+I added a **separate, optional ad-hoc negative experiment** after the successful Phase 3E Mac cancellation runs. It builds the already accepted signed Authority host and its private notes worker, proves a baseline `workspace_info` response, then recompiles that host with `BBX_TEST_PEER_REQUIREMENT=1`, re-signs the throwaway bundle and requires Apple's **`xpc_connection_set_peer_team_identity_requirement`** on the live host → worker connection *before* resuming it. The same test worker has only an ad-hoc signature and **must not satisfy** Apple's same-team identity requirement.
+
+```sh
+MCP_SANDBOX=off npm run mcp:mac-xpc-peer-negative
+```
+
+The fail-closed `PeerRequirementGate.h` helper resolves Apple's runtime enforcement API. A missing API, failed requirement installation, unavailable baseline, malformed peer identifier, unobserved native worker, ordinary timeout, or an unexpectedly successful worker reply **fails acceptance**; no PID, UID or process-name trust fallback is permitted. This code is used ONLY in an alternate test host build and never relaxes the previously accepted sandbox / gateway. A positive Developer ID trust path still needs externally pinned signing identities, **worker-side authentication of its host peer**, approved code-signing trust, and live Mac acceptance. This negative result alone is not a production signing gate. Apple reference: [XPC same-team peer identity requirement](https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_team_identity_requirement%28_%3A_%3A%29).
+
+The positive case needs a Developer ID certificate, which I did not have, so it is untested. Apple Developer Program membership can eventually support separate [Apple Distribution (App Store)](https://developer.apple.com/help/account/certificates/certificates-overview/) and [Developer ID (outside Store)](https://developer.apple.com/developer-id/) workflows.
+
+## Phase 4 — AuthorityNotesService-derived OS-denial acceptance (on-device pending)
+
+After the accepted native XPC same-team **negative** peer result, I added a second independent Mac fixture that compiles the **`AuthorityNotesService.m` implementation itself**, rather than accepting OS-denial results from a separate generic `ProbeService.c`. The disposable worker is built with `BBX_TEST_NOTES_ISOLATION=1` to permit *one* read-only synthetic isolation diagnostic method; the ordinary worker is **not** compiled with this macro and retains its original fixed `workspace_info`, `write_note`, `read_note`, and `cleanup_test_note` interface. A one-purpose `ProbeHost.c` variant contacts the Authority worker identity only in the experimental build.
+
+```sh
+MCP_SANDBOX=off npm run mcp:mac-xpc-notes-isolation
+```
+
+Acceptance requires a baseline **host-readable synthetic home-directory file**, a verified **live reachable loopback listener**, an independently entitled ad-hoc-signed XPC worker with a different PID, an actual **`EPERM`/`EACCES` denial** opening the host marker, and an actual **`EPERM`/`EACCES` denial** attempting the reachable TCP loopback. `ENOENT`, `ECONNREFUSED`, missing messages, worker death and timeouts cannot count as sandbox successes. The positive storage check fsyncs and removes an exclusive synthetic note using **the notes worker's existing private Documents scratch directory** via `notes_fd()`; it does not grant any arbitrary filesystem access.
+
+This is an **instrumented build of the actual notes-worker source**, not a byte-identical production release binary. The test macro and ad-hoc signing must never be present in release artifacts. Static Developer ID/Team ID trust, live positive host ↔ worker identity authentication, notarization as appropriate, explicit user-approved document import/export and macOS `MCP_SANDBOX=required` remain incomplete.
+
+### Phase 4 notes-worker isolation — fixing the test response
+
+My first on-Mac run of `MCP_SANDBOX=off npm run mcp:mac-xpc-notes-isolation` compiled and verified the signed test worker, established the host-file and loopback baselines, then raised `Native notes worker did not acknowledge a valid probe.` The ordinary `mcp:mac-xpc-authority` acceptance separately passed all checks.
+
+The cause was a **harness response-shape mismatch**, not an observed OS isolation failure. `ProbeHost.c` rejected a native reply unless it was a dictionary with `valid=true`; upon success it emitted the existing probe JSON fields **without** `valid`. The new notes isolation JS diagnostic incorrectly required that validated field in the serialized JSON. I updated **only the disposable native probe host's `BBX_TEST_NOTES_ISOLATION` build** to include a verified `valid:true` prefix. The ordinary probe JSON stays byte-for-byte compatible. The strict JS native-acknowledgement check and OS-denial conditions are unchanged. The new run still requires actual on-device OS permission-denied and private Documents write evidence; this gate counts as accepted only after that command passes.
+
+## Phase 4 — worker-side incoming XPC peer authentication (negative gate, Mac pending)
+
+The real Mac **host → worker** same-Team-ID requirement negative test and notes-worker OS filesystem/network denial tests passed on October 14, 2026. The new complementary diagnostic now tests the **worker's own incoming XPC connection** rather than trusting a host-only requirement. Apple documents that if an *initiating* process does not satisfy the signing requirement on an inbound connection, the worker's handler receives **no message** (it does not emit a rejection RPC). A generic timeout is therefore never sufficient evidence.
+
+My new `MCP_SANDBOX=off npm run mcp:mac-xpc-inbound-peer-negative` fixture:
+
+1. Builds a uniquely named synthetic App Sandbox XPC worker and ad-hoc host using the already-tested `AuthorityNotesService.m` and `AuthorityBridgeHost.c` sources, with a **working unrestricted baseline** verified against the private canonical Documents workspace.
+2. Rebuilds and signs only the throwaway worker with `BBX_TEST_INBOUND_PEER_REQUIREMENT=1`; it calls `bbx_install_same_team_peer_requirement(peer, "dev.agentblackbox.xpc-inbound.host")` **before** its incoming connection resumes. A failed API lookup or requirement installation **refuses the peer** and creates no success marker. No UID/PID trust fallback exists.
+3. On successful installation only, the worker writes a small PID marker in its private Documents scratch root. The harness independently checks the signature, minimal entitlements, fresh marker, and **live** worker PID. If Apple's requirement ever incorrectly delivers the unauthorized host request, the worker writes a separate *delivered* marker **without executing any note operation**.
+4. Requires an unreturned native `ROOT` request **while the worker is demonstrably alive**, with a present armed marker and **absent delivered marker**. The native host is then killed during test cleanup, and only the exact synthetic marker files are removed.
+
+Because the ad-hoc host cannot prove an Apple-issued Team ID, the expected result is **rejection**. The normal worker and prior cancellation/native-authority tests do not compile this instrumentation, and macOS `MCP_SANDBOX=required` remains fail-closed. This negative test does **not** prove that a positively Developer ID-signed pair can mutually authenticate, which requires the separate signing identity and release gate.
+
+Official reference: [Apple xpc_connection_set_peer_team_identity_requirement](https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_team_identity_requirement%28_%3A_%3A%29).
+
+### Phase 4 inbound-worker trial: premature host exit is not a pass
+
+On October 14, 2026, my first native `mcp:mac-xpc-inbound-peer-negative` run proved the unrestricted baseline and re-signed worker but then stopped with **`Restricted native host terminated before worker identity was armed`**. I did not accept this result as an authenticated denial. The fixture had two important test-design flaws: it **overwrote an already-launched and ad-hoc-signed private XPC service in place** and assumed an unauthorized host must remain alive. Neither behavior is a reliable proof of Apple's live peer policy, especially when an unauthorized connection can immediately return an XPC error.
+
+I replaced the in-place build with **two independent app/XPC bundles and unique worker and host signing identifiers** for baseline and restricted modes. Their code seals and entitlements are separately checked; the baseline native worker reveals only its validated private container root. The restricted worker's expected scratch location is derived by substituting the independently known sandboxed worker ID; unexpected container layouts fail closed. The harness waits for a **worker-owned armed marker and live PID** even if the initiating host exits early. The test host now emits synthetic-only fixed markers for attempted dispatch and a *typed XPC error*. Early host exit can be accepted only if a native typed XPC error occurred, exit was clean and denied, and the worker was alive with no delivered marker. A missing worker marker, launch failure, missing handler proof, ordinary timeout, or any successful response still fails. These changes remain test-only; positive Developer ID trust still requires a genuine distribution identity and was not tested.
+
+### Phase 4 inbound-worker trial: requirement installed, worker exited
+
+On October 14, 2026, I reran the split-bundle native inbound negative fixture. Both the unrestricted baseline and independent restricted-worker signing checks passed. The worker-owned armed marker was created after its inbound signing requirement returned success, but the worker PID was no longer alive at the observation check. I did **not** accept this as an authentication result; a normal XPC service lifecycle exit and a code-signing/runtime termination remain different possible causes.
+
+I added a **test-only, six-second bounded XPC transaction** after installing the peer requirement, before writing the armed marker, to test whether premature idle service termination is the cause. A scheduled callback ends that transaction; the hook is not compiled into normal notes workers. The harness still requires a live worker, absent delivered marker, attempted client request, and no successful response. Worker liveness now checks the expected executable identity as well as PID state and emits bounded process/host diagnostics if the worker still disappears. This is an isolation/lifecycle diagnostic, not production acceptance or a relaxation of peer signing requirements.
+
+The next Mac run is `MCP_SANDBOX=off npm run mcp:mac-xpc-inbound-peer-negative`. If the worker exits even with the bounded transaction, the result stays **NOT ACCEPTED** pending crash/launchd evidence or genuine Developer ID-signed testing. `MCP_SANDBOX=required` remains fail-closed.
+
+### Phase 4 accepted on-device — inbound XPC rejection (October 14, 2026)
+
+I reran `MCP_SANDBOX=off npm run mcp:mac-xpc-inbound-peer-negative` on my Mac after adding the test-only bounded XPC transaction. This time **all six acceptance checks passed**:
+
+1. The separately ad-hoc-signed baseline host reached its private notes worker.
+2. The restricted nested worker was built and signed independently, without replacing an already running XPC service.
+3. The restricted worker remained alive throughout the bounded XPC diagnostic window after installing Apple's incoming peer-signature requirement.
+4. The unauthorized host's request never reached the live worker's message handler.
+5. The unauthorized host received no successful response.
+6. The worker-side OS peer-requirement **negative** test was accepted, synthetic-only.
+
+The earlier native host-side same-team negative test and actual notes-worker source file/network OS-denial regression were independently accepted on October 14, 2026. This completes **both directions of negative XPC peer rejection** in test fixtures. It does **not** show a positively authenticated Developer ID-signed host/worker pair; neither artifact has an independently pinned, production-issued Team ID signature. No production reciprocal trust gate is enabled. The timed diagnostic transaction must stay out of release worker builds.
+
+## Phase 5 — secure document import/export: design
+
+**Status: design only. No file transfer exists yet.** The existing synthetic notes API and Linux sandbox are unchanged. This stage must be implemented and separately tested before any production macOS required-mode integration.
+
+### Proposed trust boundary
+
+- **Trusted operator UI / host:** An explicit user action selects a single import source or export destination using a native macOS picker. The agent and XPC worker never choose an arbitrary host path. Any security-scoped access is acquired and released by trusted code, and is never implicitly granted by a model/tool request.
+- **Policy and approval controller:** Treat the import/export request as a distinct high-risk capability. Bind authorization to the exact action, content size, expected source identity/digest or export bytes, destination selection, expiry, and a single-use nonce. Require authenticated operator decision before dispatch. Never accept an agent-supplied approval token, filesystem path, or raw bookmark as authorization.
+- **Native transport:** Use a dedicated, versioned, bounded and authenticated host→worker protocol; never expand the generic shell or arbitrary-path interface. Limit payload bytes, number of in-flight requests, timeout, retry semantics, and error text. A lost acknowledgement after possible commit is an **UNKNOWN** outcome with an HMAC-authenticated audit event, not automatic retry.
+- **Sandboxed notes worker:** Accept only validated note identifiers or protocol-owned, opaque transfer handles. Open only under its private Documents scratch root using descriptor-relative operations, no-follow flags, strict ownership/mode checks, exclusive temporary names, bounded read/write loops, flush/fsync and commit atomicity where supported. Reject symlink, hard-link, directory replacement and TOCTOU confusion. Never open caller-supplied absolute paths.
+- **Export:** The worker returns only approved bytes or a fixed bounded stream. The trusted host, under an explicit user-selected destination capability, performs safe exclusive/replace semantics and verifies the exact intended content. An export destination is never selected by the worker or generated by a model. A failed or uncertain export is audited without claiming success.
+
+### Acceptance criteria before enabling transfers
+
+1. Import and export cannot execute without explicit, single-use, authenticated approval tied to the exact operation; replay, expiry, approval substitution and altered content are denied.
+2. Unauthorized files outside the sandbox, network access, symlinks, path traversal, race-triggered swap of directories/files and unexpected hard links are denied or safely contained.
+3. Oversized files, malformed text or unsupported types, forged bookmarks/handles, concurrent conflicting transfers and shutdown/cancellation paths all fail closed with bounded resource use.
+4. A finalized import has durable, exact bytes in the worker's private root. Pre-commit failures leave no approved destination; post-commit lost acknowledgements produce **UNKNOWN**, never invented rollback.
+5. Export writes only the destination selected in an active trusted user interaction, uses an explicit overwrite policy and never leaks audit keys, approvals or unrelated files into the worker.
+6. Both legacy and modern MCP paths retain policy, real operator approval, authenticated audit, no unsandboxed fallback, and Linux Bubblewrap acceptance. Mac required mode stays disabled until Developer ID and full runtime gates are met.
+
+**Next step:** implement pure validation and approval-binding tests for bounded import/export request manifests **without touching macOS host files yet**. Follow with an isolated synthetic transfer protocol, then trusted native picker integration and macOS on-device lifecycle/race tests.
