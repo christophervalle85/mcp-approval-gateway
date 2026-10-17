@@ -1,0 +1,188 @@
+# Phase 6 — Native Selected-File Snapshot (experimental)
+
+## Scope
+This feature tests a real, user-initiated macOS NSOpenPanel selection and bounded file-descriptor read of ONE generated synthetic fixture. It is not a document import, MCP tool, production signing, or production macOS sandbox permission. Only the byte count and SHA-256 digest are reported; the file path and contents are not returned.
+
+## Security controls exercised
+- Node creates exactly one bbx-test-snapshot.txt in a private temporary directory, with a disposable ad-hoc signed AppKit helper.
+- A pre-panel O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK descriptor pins the generated fixture; only the exact selected fixture can be opened after the user acts.
+- Both FDs must pass fstat: regular file, owner matches effective UID, exactly one hard link, 1–2000 bytes, identical device/inode/size. Path normalization between /var and /private/var is accepted only for the same inode.
+- The selected leaf is opened with O_NOFOLLOW to exclude symlinks; unrelated file selections are rejected before any bytes are read.
+- The helper reads only from the already opened selected FD, checking exact length, EOF and unchanged file metadata. A 2KiB buffer is wiped after computing CommonCrypto SHA-256.
+- stdout includes only a fixed receipt carrying byte length and lowercase SHA-256. The trusted Node runner requires an exact process outcome and receipt, and uses constant-time digest comparison.
+- All fixtures and binaries are deleted after the test. The entire experiment requires MCP_SANDBOX=off, never required mode.
+
+## Real macOS acceptance — passed October 17, 2026
+Run each command individually:
+
+    MCP_SANDBOX=off npm run mcp:mac-selected-snapshot -- select
+    MCP_SANDBOX=off npm run mcp:mac-selected-snapshot -- altered
+
+Choose ONLY bbx-test-snapshot.txt in the macOS native panel each time. The select mode must confirm the exact original fixture digest. The altered mode intentionally modifies one byte before the chooser opens; the native read must return the altered fixture's digest, and the controller-side verdict must reject it as different from the expected original. This is a CONTENT INTEGRITY negative test, NOT a concurrent filesystem race test. Never select personal documents.
+
+An incorrect selection, cancellation, timeout, missing prompt, unavailable developer tools, or generic error cannot satisfy these acceptance gates.
+
+## Production gates NOT met
+Actual native import/export and XPC data transfer remain disabled. The ad-hoc helper is not Developer ID signed, the signed host/worker are not authenticated as same-Team-ID peers in production, a user-initiated picker has not yet been integrated with the review-specific Touch ID/HMAC authority, and durable file capabilities, atomic commit, race-safe transaction handling and worker-side checks remain outstanding. Production MCP_SANDBOX=required stays fail-closed.
+
+Reference: https://developer.apple.com/documentation/Security/accessing-files-from-the-macos-app-sandbox
+
+## October 17, 2026 — native compile failure and prevention
+
+The first real Mac `select` and `altered` snapshot attempts **both failed during compilation**, before opening NSOpenPanel. Apple's Clang reported an undeclared `explicit_bzero` in SelectedFileSnapshot.m. My first guess was a missing header, but adding `strings.h` was not enough. Neither failed compilation run reached file-descriptor validation. The executable's local build now treats implicit function declarations as errors.
+
+To prevent this Linux-only-CI blind spot, CI has a **macos-15 native compile** job for the snapshot fixture and three previously accepted native helpers using the real Apple SDK and `-Werror=implicit-function-declaration`. A successful macOS compile job confirms only native compilation, not OS prompt behavior, sandbox authorization, or successful file reads. At that stage, both Phase 6 GUI tests still required a real-Mac rerun.
+
+## October 17, 2026 — follow-up CI result and SDK-compatible secure zeroing
+
+The macOS build still failed after adding `strings.h`: `explicit_bzero` is not declared in the Xcode SDK tested. I replaced `explicit_bzero` with Apple's documented `memset_s`, enabled by defining `__STDC_WANT_LIB_EXT1__ 1` before system headers. The secure_wipe helper treats any unexpected wipe error as fatal instead of continuing. Source contract tests cover the declaration and secure-wipe use.
+
+Both native GUI tests were pending at the time of that fix; the successful results are documented below.
+
+## October 17, 2026 — real Mac selected-file snapshots ACCEPTED
+
+I reran both commands on the development Mac after the native macOS compile fix, with these results:
+
+- `MCP_SANDBOX=off npm run mcp:mac-selected-snapshot -- select`: **PASS**. The disposable AppKit/Objective-C helper compiled, its ad-hoc signature verified, and the OS picker returned the generated `bbx-test-snapshot.txt`. The already-opened, bounded file descriptor read yielded the expected SHA-256 digest and exact byte count. The helper printed neither the selected path nor its content.
+- `MCP_SANDBOX=off npm run mcp:mac-selected-snapshot -- altered`: **PASS**. The same synthetic fixture was deliberately modified by one byte *before opening the panel*. The native helper successfully read and hashed that modified fixture, and the Node verdict rejected the altered digest against the expected original digest. This is controlled content-integrity testing, not a simultaneous modification or filesystem race.
+
+**Acceptance scope complete for this slice:** native file-selection, bounded synthetic FD read, exact digest verification, and altered-content rejection all passed on a real Mac.
+
+**What the evidence does NOT establish:** a user document was transferred, a native host passed data into XPC, code-signing identities were approved for production, prompt consent and file selection were tied to the same review, or kernel-mediated sandbox access was fully verified. The 2 KiB generated file is the only permitted read target in the present experiment. No release gate for `MCP_SANDBOX=required` was changed.
+
+## Next independent gate: bounded reviewed bytes across authenticated native XPC
+
+The next security step is a **separately tested, synthetic-only native transfer path**. These constraints apply before any real document import:
+
+1. The trusted native host must own the NSOpenPanel interaction and read the selected file from a verified descriptor into a bounded, immutable snapshot. A path, copied URL, or digest-only receipt cannot be treated as an XPC authorization grant.
+2. Issue one review for the exact operation, synthetic destination, data size, full SHA-256, unpredictable nonce and expiration. Present the review to the operator, run macOS authentication, and confirm pending state and unchanged bytes before authorizing one use.
+3. Only a verified host-to-worker XPC channel can deliver the bounded bytes; the private sandboxed worker must independently verify the digest, destination constraints, nonce/authorization state, and single-use semantics. No remote model or ordinary HTTP request may set authority fields.
+4. Reject cancel, wrong file, changed bytes, replay, forged or expired review, unauthorized XPC peers, worker crash, timeout, and partial commits with clear HMAC audit outcomes. An uncertain write must not be described as successful.
+5. Preserve `MCP_SANDBOX=required` fail-closed until native positive **and** negative Developer ID / same-Team-ID code identity checks, App Sandbox confinement, and end-to-end on-device acceptance are complete.
+
+Next-phase status: **not implemented**. Phase 6 is not a production document-transfer feature.
+
+## Phase 6 next slice — bounded synthetic host-to-XPC data receipts (pending Mac acceptance)
+
+An additional isolated test creates a disposable ad-hoc-signed app containing a sandbox-entitled XPC worker. The host transfers fixed 33-byte synthetic bytes inside an XPC DATA field. A separately compiled worker independently validates an exact five-key dictionary, the synthetic filename, 1–2000-byte payload size, 32-character random nonce and 64-character SHA-256 digest. It recomputes the digest over bytes received and refuses a mismatch. A process-local serial-queue nonce cache rejects a second use (up to 64 distinct nonces, then fail-closed). The worker returns only fixed status strings; no payload, file path, or file contents are written to disk or returned. The host checks responses and exposes one fixed outcome marker.
+
+Run each mode separately on an interactive development Mac:
+
+    MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- valid
+    MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- tamper
+    MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- replay
+
+Valid must accept one bounded payload with matching digest. Tamper must deny one deliberately changed payload and then accept unmodified bytes with that same nonce, establishing that invalid bytes did not burn a nonce. Replay must accept once and then deny the identical nonce in the SAME XPC worker process. Each test must fail if the worker is unavailable, the process exits abnormally, or a receipt marker differs. The macOS CI job compiles both native files but cannot supply interactive XPC OS acceptance; the real Mac runs remain REQUIRED before marking this gate accepted.
+
+SECURITY LIMITATIONS: This is an ad-hoc-signed transport and digest/replay experiment, not an OS-authenticated XPC peer. The receipt's nonce is generated by the test host and is NOT a Touch ID authorization grant, and its worker-side cache is not durable across crashes/restarts. No native picker-selected contents, controller-approved review bytes, operator-presence proof, MCP operations, document imports, or filesystem writes are connected to this worker. A malicious local client is not prevented from submitting its own well-formed synthetic receipt. Production must require same-Team-ID signing, a verified native consent chain, exact immutable review binding, durable replay protection when meaningful, and fail-closed transaction uncertainty handling. The worker's App Sandbox entitlement is checked, but its full production OS confinement acceptance is still pending. Required macOS sandbox mode remains fail-closed.
+
+### XPC receipt implementation compile check (October 17, 2026)
+
+The first macOS build of the transfer-receipt worker failed because the compiler refused an XPC dictionary enumeration callback with inferred int return type instead of bool. It also caught applying Objective-C ARC to the low-level XPC source that intentionally uses xpc_release. The worker now explicitly declares a bool-returning XPC block, and the macOS CI job compiles this specific native worker with -fno-objc-arc while retaining strict implicit-declaration checks. The test-only host itself is pure C. No real OS XPC receipt acceptance is claimed until the Mac runner build and subsequent on-device tests succeed.
+ 
+### Fixing the XPC worker link error
+
+After the callback/ARC adjustments, the macOS-15 CI compiler passed code generation but the linker reported missing __objc_personality_v0 for the Objective-C .m worker. The worker build now explicitly links the Foundation framework in both CI and the local XPC fixture runner, matching the existing AuthorityNotesService compilation. This was a compile/link gate failure; it did not exercise native XPC behavior. The real Mac receipt checks are still pending.
+
+## October 17, 2026 — real macOS synthetic XPC receipt acceptance PASSED
+
+I ran all three disposable native XPC experiments in an interactive macOS session after the worker linker fix. Each ad-hoc native host/worker pair built, signed and verified; the worker was nested and sandbox-entitled. The observed results:
+
+- `MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- valid`: **PASS**. The worker accepted the fixed synthetic payload when its recomputed SHA-256 matched the supplied digest.
+- `MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- tamper`: **PASS**. The worker refused deliberately altered bytes, then accepted the correct bytes with the same nonce. This proves digest failure did not consume that nonce.
+- `MCP_SANDBOX=off npm run mcp:mac-xpc-transfer-receipt -- replay`: **PASS**. The worker accepted the first request and refused reuse of the same nonce within the same worker process.
+
+**This isolated XPC transport acceptance gate is complete.** These runs prove on-device outcomes for the fixed-payload transport/digest/nonce tests, not OS-authenticated application identity or a real file transfer. The worker does not know whether any specific request was reviewed or authorized. A malicious, unsigned or ad-hoc-signed local client may be able to produce a well-formed payload and digest, because the worker currently has no production incoming-peer requirement. Also, the replay cache is volatile; it does not establish cross-restart replay resistance. No user files, picker-selected bytes, Touch ID proof, controller approvals or filesystem writes traveled through the tested channel.
+
+### Next engineering boundary (NOT ACCEPTED): host-owned, reviewed native transaction
+
+Adding reviewId/nonce/digest fields to the existing XPC dictionary would not make a transfer authorized: a self-asserted review ID or digest does not prove user consent, host identity or permission. The design needs:
+
+1. Build a single trusted native-host flow that owns the user-selected file descriptor, snapshots bounded bytes, obtains a fresh review for those exact bytes, and presents a visible, immutable operation/target/size/hash review.
+2. Require the real LocalAuthentication result on that same reviewed transaction; do not let a Node/HTTP/model-provided success flag act as OS-authentication evidence. Deny cancellation, expiry, altered bytes and review mismatch before any worker dispatch.
+3. Establish OS-enforced code-signing peer requirements on **both sides** of the XPC channel before any transfer authority can cross it. Ad-hoc signing is insufficient for positive same-Team-ID trust. The existing negative peer requirement experiments are not substitutes for a positive signed-pair acceptance.
+4. Treat an approved review as single-use; independently bind operation, destination, payload digest, size and fresh transaction nonce. Prevent a worker from honoring arbitrary self-declared manifests from untrusted callers. If the worker crashes, times out or has an unknown commit state, fail closed and preserve audit evidence.
+5. Add a regression matrix for wrong identity, wrong review, cancelled auth, expired review, modified bytes, replay, worker restart, unauthorized filesystem access, and disclosure of paths/contents. A successful synthetic XPC receipt alone must never enable MCP_SANDBOX=required or document imports.
+
+Production rollout blocker: verified signing identities / same-Team-ID enforcement and a trusted native UI/consent chain. Until then, the experimental receipt worker must not perform filesystem mutation and must stay unreachable from the ordinary MCP tool surface.
+
+## October 17, 2026 — first Apple Development signed XPC peer identity gate (pending real-Mac run)
+
+This test needs a valid Apple Development certificate. A new opt-in fixture checks the positive requirement against Apple's real peer-signature API rather than treating ad-hoc signing as positive trust.
+
+The existing synthetic XPC receipt native host and sandboxed worker gain code behind `BBX_TEST_SIGNED_PEER_REQUIREMENT`. Both call the existing `bbx_install_same_team_peer_requirement` once per XPC connection **before** `xpc_connection_resume` with the **exact expected peer signing identifier**. Apple's `xpc_connection_set_peer_team_identity_requirement` checks the peer is signed by the **same Team ID as the calling binary** as well as the peer's signing identifier. It does not take a Team ID as its second parameter. Missing/unsupported enforcement API fails closed. The ad-hoc XPC receipt fixture remains an independent ungated test and must NOT be viewed as production authorization.
+
+An isolated Node launcher selects exactly one locally valid Apple Development certificate from Keychain (refuses absent, ambiguous, ad-hoc or distribution identities); compiles the two native binaries with the signed-peer macro; signs the nested XPC worker *before* its host app using the selected local development identity, not a repository-stored secret; checks exact signing identifiers, matching non-empty Team IDs, deep signature validity and the worker's App Sandbox/no-network entitlements; and executes a fixed payload test. All temporary app binaries are deleted after each run. It requires `MCP_SANDBOX=off` and never touches a real document, the MCP gateway or the Touch ID review path.
+
+Two separate tests are needed (one invocation each):
+
+    MCP_SANDBOX=off npm run mcp:mac-xpc-signed-peers -- signed-valid
+    MCP_SANDBOX=off npm run mcp:mac-xpc-signed-peers -- wrong-worker
+
+`signed-valid` requires the host and worker (both developer-signed with the same local identity) to exchange the known bounded synthetic payload and receive its expected digest-verified worker receipt while both OS-level peer requirements are installed. `wrong-worker` uses a purposely different worker signing identifier in the **host's OS-installed requirement**, while the worker is still genuinely signed. The native host only passes if the OS returns **`XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT`**. A timeout, connection error, unsigned worker, wrong Team ID, missing gate API, or generic XPC error CANNOT count as a pass. The exact certificate hash/Team ID/private keys are never printed.
+
+**Gate status: PENDING on-device acceptance.** CI compiles both macro-enabled variants on real macOS, but hosted CI has no local development signing identity and cannot claim a successful signed-peer connection. Even two successful tests would not prove denial of a separately signed *unauthorized inbound host* (that remains a separate negative test), nor tie Touch ID, reviewed payload bytes, actual file selections or durable revocation to XPC. Apple's expected certificate requirements are described at https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_team_identity_requirement and https://developer.apple.com/documentation/xpc/xpc_peer_requirement_create_team_identity . Production `MCP_SANDBOX=required` remains fail-closed. No user documents, filesystem writes or production transfer permissions are enabled.
+
+## October 17, 2026 — positive signed peer accepted; separate negative blocked during Keychain signing
+
+On the real development Mac, `MCP_SANDBOX=off npm run mcp:mac-xpc-signed-peers -- signed-valid` **PASSED**: the Apple Development-signed native host and App Sandbox worker reported matching Team IDs and expected signing identifiers, and the OS-gated same-team connection exchanged the fixed digest-verified synthetic receipt. This is **on-device positive acceptance** of the isolated code-signing identity fixture, not approval of any document transfer.
+
+The separately invoked `-- wrong-worker` test **DID NOT COMPLETE**. It ended at `Apple Development worker signing failed; no signed XPC evidence was accepted.` The failure occurred before the host could run and before any OS peer-identity rejection was tested. This is neither a positive nor a negative XPC result; the underlying Keychain/codesign reason was previously suppressed by the harness. It does not count as a successful unauthorized-peer denial.
+
+### Testing one signed bundle
+
+The native test harness now accepts `-- both` to compile and sign ONE nested development app/worker pair, verify signatures and entitlements once, then execute `signed-valid` followed by `wrong-worker` with the *same signed bundle*. This prevents the second Keychain signing operation from obscuring the negative OS check. Individual modes remain supported. Each native result still must exactly match its mode-specific status marker, and the negative result must come from Apple's specific `XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT`, not a timeout or generic transport failure.
+
+Run the single combined test:
+
+    MCP_SANDBOX=off npm run mcp:mac-xpc-signed-peers -- both
+
+Any failure is fail-closed. On signing failures, output now contains only a classified Keychain/codesign reason and numeric exit status, not raw command output, personal directory paths, email, signing certificate fingerprint, Team ID or private-key material. An unknown error remains explicitly unclassified. **The wrong-worker OS rejection acceptance gate remains pending** until a successful run prints both positive and specific wrong-identity denial passes.
+
+No real file contents, native picker, Touch ID grants, MCP endpoints or production XPC transfer are connected to this fixture. `MCP_SANDBOX=required` remains fail-closed.
+
+## October 17, 2026 — combined Apple Development-signed XPC peer acceptance PASSED
+
+I ran the combined native fixture on a real development Mac:
+
+    MCP_SANDBOX=off npm run mcp:mac-xpc-signed-peers -- both
+
+**PASS (positive signed peer):** The disposable host and sandboxed XPC worker compiled, were signed using the same local Apple Development identity, had matching Team IDs and exact expected signing identifiers, and passed signature/entitlement verification. With OS-enforced same-team and exact-identifier requirements installed before XPC connection resume, the two processes exchanged a bounded synthetic payload and the worker returned the matching digest receipt.
+
+**PASS (incorrect outgoing worker identity):** In the SAME signed fixture invocation, the host installed a deliberately wrong expected worker identifier. The operating system returned its specific `XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT` rejection marker, which was strictly checked by the native host and Node harness. No generic timeout, unexpected XPC reply, code-signing failure, or missing OS gate is acceptable evidence for this case.
+
+**Result:** These two *real-Mac* signed-peer acceptance checks are complete (2/2). The earlier standalone `wrong-worker` Keychain-signing failure is retained above as historical triage; it did not test XPC rejection. Reusing one signed bundle prevented that separate second-signing failure from confounding the paired test.
+
+**Limitations:** This is still an isolated Apple Development-signed, synthetic-only experiment. It tests outbound worker-identity rejection with the trusted host's requirement; it does NOT independently demonstrate refusal of a separately signed unauthorized *incoming* host by the worker, nor prove a Developer ID production-distribution trust chain. No Touch ID proof is bound to XPC payload metadata, no selected file bytes flow into XPC, no real user-document operations or worker writes occur, and a valid digest/nonce is not an authorization grant. The synthetic test worker retains an in-memory replay cache only. `MCP_SANDBOX=required` remains fail-closed.
+
+**Next acceptance gate:** Sign a genuinely different, unauthorized development test host (with a different code-signing identifier) and demonstrate that the worker's inbound requirement rejects it *without delivering a handler response*, while a correctly identified host succeeds. Keep this separate from attaching operator approval to exact transfer bytes; do not enable production file transfer based on this receipt alone.
+
+## October 17, 2026 — signed unauthorized INCOMING host diagnostic (PENDING real-Mac acceptance)
+
+The next isolated macOS test verifies the **worker's incoming** signing requirement, rather than only the previously accepted trusted host's outgoing requirement. This is an exact-identifier negative test using my development certificate. The normal MCP gateway remains disconnected.
+
+The disposable native app includes two independently signed executables with **the same Team ID**, plus one sandbox-entitled nested XPC worker. The legitimate host executable has identifier `dev.agentblackbox.xpc-snapshot-receipt.host`. The second executable is deliberately signed as `dev.agentblackbox.xpc-snapshot-receipt.wrong-host`. Both are signed with the same local Apple Development identity; the worker requires the legitimate host's exact identifier and same Team ID on **each inbound connection before resume**. The two clients require the real worker's identifier and same Team ID on the outbound connection. All three identities must be verified after signing, and the worker must hold its App Sandbox entitlement with no network capability.
+
+The signed legitimate host keeps its XPC connection open for the entire test, sends a known synthetic receipt and reads the worker's PID and a worker-owned count of *all delivered XPC dictionaries* from an explicitly test-gated diagnostics method. It then spawns the wrong-identifier sibling, which must send the same fixed synthetic receipt but obtain a **typed XPC connection error**, not an `ACCEPTED` reply. The legitimate host checks the **same worker PID** again and demands that only its own diagnostics incremented the worker handler count. If an unauthorized request reached the event handler, its counter would increase and the test would fail. This is necessary because Apple's incoming-peer requirement is designed to block handler delivery, not necessarily return the outgoing-only `XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT` to a rejected client. See https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_team_identity_requirement
+
+Run on the development Mac:
+
+    MCP_SANDBOX=off npm run mcp:mac-xpc-inbound-signed
+
+macOS asks for access to the Apple Development signing key each time `codesign` signs the worker, the wrong host or the container app. Choose Allow. The test uses no Touch ID, file picker or personal documents.
+
+**Acceptance PENDING:** Native compilation in CI validates API compatibility; a real-Mac run must demonstrate correct signing, the legitimate receipt, the typed error from the wrong host and unchanged message delivery count on the same live worker. A timeout, worker crash, an unsigned helper, a Team ID mismatch, a changed worker PID, malformed counters, unexpected handler delivery or a generic successful response must NOT be called passing. The worker diagnostic counter exists **only in a test-macro variant**, makes no persistent files, and is not an HMAC audit trail. This test does not authenticate a Touch ID-approved transaction or enable filesystem writes. `MCP_SANDBOX=required` must remain fail-closed.
+
+## October 17, 2026 — real Mac incoming signed-host rejection ACCEPTED
+
+I ran `MCP_SANDBOX=off npm run mcp:mac-xpc-inbound-signed` on the real Mac. The native harness reported all of the following:
+
+- **PASS**: legitimate host, wrong-identifier helper, and sandboxed worker were Apple Development-signed with the **same Team ID**.
+- **PASS**: the worker accepted the legitimate host's fixed synthetic receipt and rejected the differently signed incoming host **before handler delivery**.
+- **PASS**: the same live worker PID remained active, and its handler-delivery counter incremented only for authorized control probes. No unauthorized message reached the worker's handler.
+
+**Acceptance status: PASSED** for the isolated on-device incoming signing-identifier test. Taken together with the earlier signed-valid and wrong-worker results, synthetic outbound and inbound same-Team-ID/exact-identifier acceptance and negatives have been exercised on a real development Mac. These tests do not establish Developer ID production signing, actual file transfers, durable replay protection, or Touch ID-bound authorization.
+
+The test signs three programs (the sandboxed worker, the wrong-identifier helper and the host app), so macOS may ask for access to the signing key three times. That permission is for `codesign`; it does not authorize the unauthorized host.
+
+**Next release blocker:** connect the real native Touch ID outcome and audited, single-use immutable review to exact synthetic bytes on a signed trusted host-to-worker connection; implement expiry/cancellation/mismatch/replay/crash negative tests and verify their on-device outcomes. Production `MCP_SANDBOX=required` remains fail-closed and MCP document access remains disabled.

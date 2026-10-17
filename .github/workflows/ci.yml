@@ -34,11 +34,40 @@ jobs:
       - run: node --check examples/mcp-macos-operator-auth.mjs
       - run: node --check examples/mcp-macos-transfer-touchid.mjs
       - run: node --check examples/mcp-macos-native-picker.mjs
+      - run: node --check examples/mcp-macos-selected-snapshot.mjs
+      - run: node --check examples/mcp-macos-xpc-transfer-receipt.mjs
+      - run: node --check examples/mcp-macos-xpc-signed-peers.mjs
+      - run: node --check examples/mcp-macos-xpc-inbound-signed.mjs
       - run: node --check src/macos-native-transfer-verifier.mjs
       - run: node --check src/macos-signer-trust.mjs
       - run: node --check src/macos-transfer-intent.mjs
       - run: node --check src/macos-transfer-review.mjs
       - run: node --check src/macos-transfer-controller.mjs
+  macos-native-compile:
+    # Run a real Apple SDK compile, NOT a GUI authentication/file-picker test.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native macOS fixture helpers with implicit declarations forbidden
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/bbx-native-compile"
+          mkdir -p "$out"
+          flags=(-fobjc-arc -fblocks -std=c11 -Wall -Wextra -Werror=implicit-function-declaration -O2)
+          xcrun clang "${flags[@]}" -o "$out/SelectedFileSnapshot" native/macos/SelectedFileSnapshot.m -framework AppKit -framework Foundation
+          xcrun clang "${flags[@]}" -o "$out/SyntheticOpenPanel" native/macos/SyntheticOpenPanel.m -framework AppKit -framework Foundation
+          xcrun clang "${flags[@]}" -o "$out/LocalOperatorAuthentication" native/macos/LocalOperatorAuthentication.m -framework Foundation -framework LocalAuthentication
+          xcrun clang "${flags[@]}" -o "$out/TransferReviewAuthenticator" native/macos/TransferReviewAuthenticator.m -framework Foundation -framework LocalAuthentication
+          xcrun clang "${flags[@]}" -o "$out/TransferReceiptHost" native/macos/xpc/TransferReceiptHost.c
+          xcrun clang "${flags[@]}" -fno-objc-arc -o "$out/TransferReceiptWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
+          # This gate requires Apple's actual SDK XPC symbol declarations;
+          # no Keychain identities or secret material live on CI.
+          xcrun clang "${flags[@]}" -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -o "$out/SignedTransferReceiptHost" native/macos/xpc/TransferReceiptHost.c
+          xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -o "$out/SignedTransferReceiptWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
+          xcrun clang "${flags[@]}" -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -o "$out/SignedInboundHost" native/macos/xpc/SignedInboundHost.c
+          xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -DBBX_TEST_SIGNED_INBOUND_EVIDENCE=1 -o "$out/SignedInboundWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
+          echo "PASS: Ten native fixture executables compiled with Apple's SDK; no signed-peer or GUI/XPC execution was attempted."
   official-mcp-sdk-interop:
     runs-on: ubuntu-latest
     steps:
