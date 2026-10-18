@@ -9,6 +9,12 @@ import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {homedir,tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {
+  buildSignedMacKeychainControllerHelper,
+  readMacKeychainControllerIdentity,
+  signMacKeychainReviewedTransaction,assertMacKeychainSignerReplayDenied
+} from './mcp-macos-controller-keychain.mjs';
+import {assertMacControllerEnrolledPin} from '../src/macos-controller-pin.mjs';
 import {AuditStore} from '../src/audit.mjs';
 import {createMacTransferIntent} from '../src/macos-transfer-intent.mjs';
 import {createAuditedMacTransferController} from '../src/macos-transfer-controller.mjs';
@@ -88,13 +94,18 @@ function verifyWorkerSandbox(worker){
  * production-ready authorization channel or a bearer-ticket design.
  */
 async function auditedHandoff(host,dir,{
-  privateKey=null,durable=false,restart=false,crashPhase=null
+  privateKey=null,signController=null,
+  durable=false,restart=false,crashPhase=null,denyController=false
 }={}){
   if(restart&&!durable)throw Error('Worker restart requires durable replay mode.');
   if(crashPhase!==null&&(!durable||
      !['before','after'].includes(crashPhase)))
     throw Error('Synthetic crash requires signed durable replay mode.');
-  const rsa=privateKey!==null;
+  if(privateKey!==null&&signController!==null)
+    throw Error('Only one native controller signing identity is permitted.');
+  if(denyController&&typeof signController!=='function')
+    throw Error('Controller consent cancellation requires Keychain signer.');
+  const rsa=privateKey!==null||typeof signController==='function';
   if(durable&&!rsa)throw Error('Durable native replay requires signed controller data.');
   const approveMode=crashPhase?'handoff-rsa-crash-'+crashPhase:
     durable?'handoff-rsa-durable-approved':
@@ -109,6 +120,10 @@ async function auditedHandoff(host,dir,{
   let callbackCount=0;
   let signedCommittedWire=null;
   let nativeCrashVerified=false;
+  let checkedGenuineKeychainMutation=false;
+  let nativeHostLaunchCount=0;
+  let consentUnexpectedlyGranted=false;
+  let signerReplayDenied=false;
   const controller=createAuditedMacTransferController({
     store,clock:Date.now,syntheticTimeoutMs:30000,
     syntheticTransport:context=>{
@@ -117,12 +132,48 @@ async function auditedHandoff(host,dir,{
       const last=store.list({limit:1})[0];
       if(last?.ruleId!=='MAC_TRANSFER_DISPATCH_RESERVED' ||
          last.approvalId!==context.reviewId)return undefined;
-      const wire=rsa?encodeMacReviewedRsaHandoff(context.transaction,{
-        privateKey,reservationMac:store.verify().head
-      }):encodeCanonicalMacReviewedHandoff(context.transaction);
+      const wire=signController?
+        signController(context.transaction,store.verify().head):
+        rsa?encodeMacReviewedRsaHandoff(context.transaction,{
+          privateKey,reservationMac:store.verify().head
+        }):encodeCanonicalMacReviewedHandoff(context.transaction);
+      if(signController){
+        // The second native helper MUST exit with the exact spent-nonce
+        // status, never with a generic failure or another signature.
+        signerReplayDenied=signController.verifyReplay(
+          context.transaction,store.verify().head);
+      }
+      if(denyController){
+        // An actual signature after the operator was instructed to cancel
+        // is a HARD failure. Never launch the native host on this branch.
+        consentUnexpectedlyGranted=true;
+        throw Error('Unexpected operator signature during denial test.');
+      }
       if(durable)signedCommittedWire=Buffer.from(wire);
+      if(signController){
+        // Negative-only native-host mode checks genuinely enrolled,
+        // consent-signed bytes. Neither altered signature nor altered
+        // reservation may reach host Touch ID or the XPC worker.
+        const reject=altered=>assessNativeReviewedXpc(invalidMode,spawnSync(
+          host,[invalidMode],{
+            input:altered,encoding:'utf8',timeout:3500,maxBuffer:1024,
+            env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
+          }));
+        for(const field of ['controllerSig=','reservationMac=',
+                            'reviewId=','transactionId=']){
+          const tampered=Buffer.from(wire);
+          const start=tampered.indexOf(field);
+          if(start<0)throw Error('Missing enrolled controller signed field.');
+          const index=start+field.length;
+          tampered[index]=tampered[index]===0x66?0x65:0x66;
+          reject(tampered);
+        }
+        reject(Buffer.concat([wire,Buffer.from('approved=true\n')]));
+        checkedGenuineKeychainMutation=true;
+      }
+      nativeHostLaunchCount++;
       const observed=spawnSync(host,[approveMode],{
-        input:wire,encoding:'utf8',timeout:28000,maxBuffer:1024,
+        input:wire,encoding:'utf8',timeout:42000,maxBuffer:1024,
         env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
       });
       try {
@@ -145,8 +196,13 @@ async function auditedHandoff(host,dir,{
   });
   const review=controller.host.request(intent);
   const transaction=createCanonicalMacReviewedTransaction(review,{now});
+  // Keychain signer has its own native consent gate. Never request a
+  // signature before the controller has reserved and burned the review.
+  // Preflight negatives use a disposable UNTRUSTED issuer instead.
+  const preflightKey=signController?
+    createEphemeralMacControllerSigner().privateKey:null;
   const valid=rsa?encodeMacReviewedRsaHandoff(transaction,{
-    privateKey,reservationMac:store.verify().head,now
+    privateKey:preflightKey??privateKey,reservationMac:store.verify().head,now
   }):encodeCanonicalMacReviewedHandoff(transaction,{now});
 
   // Negative cases originate from the local harness, NOT the agent.
@@ -210,7 +266,40 @@ async function auditedHandoff(host,dir,{
   console.log('PASS: Mutated preissued review fields were rejected before Touch ID or XPC.');
   if(!controller.controller.decide(review.reviewId,'approve'))
     throw Error('Trusted local synthetic controller did not stage review.');
-  console.log('ACTION: Authenticated test-harness handoff to signed host. Approve ONLY the Touch ID prompt for the fixed synthetic bytes.');
+  console.log(denyController?
+    'ACTION: At the native controller signer Touch ID prompt, choose Cancel. Do NOT approve. The receipt host must NEVER launch.':
+    signController?
+    'ACTION: Approve the native controller signer Touch ID review, then approve the separate signed host Touch ID prompt. Both prompts are for fixed synthetic bytes.':
+    'ACTION: Authenticated test-harness handoff to signed host. Approve ONLY the Touch ID prompt for the fixed synthetic bytes.');
+  if(denyController){
+    let uncertain=false;
+    try{
+      await controller.host.dispatchSynthetic({
+        reviewId:review.reviewId,intent,bytes
+      });
+    }catch(error){
+      if(!/Synthetic dispatch uncertain/.test(error.message))throw error;
+      uncertain=true;
+    }
+    const audit=inspectMacSyntheticDispatchRecovery(new AuditStore(
+      store.filename,{externalReceiptFile:null}));
+    const verdict=audit.dispatches.find(x=>x.reviewId===review.reviewId);
+    if(!uncertain||consentUnexpectedlyGranted||nativeHostLaunchCount!==0||
+       callbackCount!==1||audit.hasUncertainDispatch!==true||
+       verdict?.canRetry!==false||verdict?.status!=='unknown')
+      throw Error('Native operator consent denial was not proven.');
+    try{
+      await controller.host.dispatchSynthetic({
+        reviewId:review.reviewId,intent,bytes
+      });
+      throw Error('Denied synthetic review unexpectedly replayed.');
+    }catch(error){
+      if(!/No unconsumed/.test(error.message))throw error;
+    }
+    console.log('PASS: Keychain controller signer refused the synthetic signature; no native receipt host was launched and approval could not be reused.');
+    console.log('PASS: HMAC audit remained UNCERTAIN and nonretryable after native consent refusal; no real file operation occurred.');
+    return;
+  }
   if(crashPhase){
     let uncertain=false;
     try{
@@ -221,7 +310,9 @@ async function auditedHandoff(host,dir,{
       if(!/Synthetic dispatch uncertain/.test(error.message))throw error;
       uncertain=true;
     }
-    if(!uncertain||!nativeCrashVerified||callbackCount!==1)
+    if(!uncertain||!nativeCrashVerified||callbackCount!==1||
+       (signController&&(!checkedGenuineKeychainMutation||
+                         !signerReplayDenied)))
       throw Error('Controlled native crash and uncertain audit not proven.');
     const reopened=new AuditStore(store.filename,{externalReceiptFile:null});
     const report=inspectMacSyntheticDispatchRecovery(reopened);
@@ -253,7 +344,9 @@ async function auditedHandoff(host,dir,{
   const result=await controller.host.dispatchSynthetic({
     reviewId:review.reviewId,intent,bytes
   });
-  if(result!==true || callbackCount!==1 || store.verify().ok!==true)
+  if(result!==true || callbackCount!==1 || store.verify().ok!==true ||
+     (signController&&(!checkedGenuineKeychainMutation||
+                       !signerReplayDenied)))
     throw Error('Audited synthetic handoff acceptance not established.');
   const end=store.list({limit:20});
   const rules=end.map(e=>e.ruleId);
@@ -297,7 +390,11 @@ async function auditedHandoff(host,dir,{
     }
   }
   console.log('PASS: Single HMAC-audited synthetic reservation launched one signed native Touch ID/XPC transaction; consumed review could not be replayed.');
-  console.log(restart?
+  if(signController)console.log('PASS: Native controller signing nonce was durably consumed: a second signer process refused identical review without reissuing a signature.');
+  if(signController)console.log('PASS: Pre-enrolled macOS Keychain RSA controller identity signed the exact synthetic audited handoff; genuine signed-field mutations were rejected before host Touch ID/XPC and no private key bytes reached Node.');
+  console.log(signController?
+    'NOTE: Persistent Keychain identity and native biometric consent tested with synthetic data. This signer does not independently authenticate the Node HMAC checkpoint; same-user Keychain access and production controller authority are NOT proven. Real import/export remains disabled.':
+    restart?
     'NOTE: Controlled worker exit and relaunch tested with fixed synthetic bytes. Production controller identity, trusted UI and actual import/export remain disabled.':
     durable?
     'NOTE: Test-only worker App Sandbox nonce marker persists; XPC worker restart is not proven. No independently provisioned controller identity, real file transfer or production authority.':
@@ -315,8 +412,9 @@ async function main(){
      (!['all','handoff','handoff-rsa','handoff-rsa-durable',
         'handoff-rsa-durable-restart',
         'handoff-rsa-crash-before','handoff-rsa-crash-after',
-        'approved','cancel','expired'].includes(mode)))
-    throw Error('Expected one mode: all, handoff, handoff-rsa, handoff-rsa-durable, handoff-rsa-durable-restart, handoff-rsa-crash-before, handoff-rsa-crash-after, approved, cancel or expired.');
+        'handoff-rsa-keychain','handoff-rsa-keychain-suite',
+        'handoff-rsa-keychain-deny','approved','cancel','expired'].includes(mode)))
+    throw Error('Expected one mode: all, handoff, handoff-rsa, handoff-rsa-durable, handoff-rsa-durable-restart, handoff-rsa-crash-before, handoff-rsa-crash-after, handoff-rsa-keychain, handoff-rsa-keychain-suite, handoff-rsa-keychain-deny, approved, cancel or expired.');
   const identity=selectLocalDevelopmentIdentity(command(
     '/usr/bin/security',['find-identity','-v','-p','codesigning'],
     'Apple Development certificate discovery').stdout);
@@ -324,10 +422,34 @@ async function main(){
   try{
     const crashPhase=mode==='handoff-rsa-crash-before'?'before':
       mode==='handoff-rsa-crash-after'?'after':null;
+    const suite=mode==='handoff-rsa-keychain-suite';
     const restart=mode==='handoff-rsa-durable-restart';
-    const durable=mode==='handoff-rsa-durable'||restart||crashPhase!==null;
-    const rsa=mode==='handoff-rsa'||durable;
-    const signer=rsa?createEphemeralMacControllerSigner():null;
+    const durable=mode==='handoff-rsa-durable'||restart||crashPhase!==null||suite;
+    const keychain=mode==='handoff-rsa-keychain'||suite||
+      mode==='handoff-rsa-keychain-deny';
+    const rsa=mode==='handoff-rsa'||durable||keychain;
+    const signer=rsa&&!keychain?createEphemeralMacControllerSigner():null;
+    let signController=null;
+    if(keychain){
+      // Does not enroll a new key: absence of a provisioned identity is fatal.
+      const helper=buildSignedMacKeychainControllerHelper(temp,identity);
+      const enrolled=readMacKeychainControllerIdentity(helper);
+      // Trust pin is independently enrolled, NOT accepted from the live
+      // Keychain public-key response. No automatic pin replacement.
+      assertMacControllerEnrolledPin(enrolled.sha256);
+      writeFileSync(join(temp,'BBXTestPinnedControllerKey.h'),
+        formatPinnedMacRsaPublicHeader(enrolled.publicKey),
+        {mode:0o600,flag:'wx'});
+      signController=(transaction,reservationMac)=>
+        signMacKeychainReviewedTransaction(helper,transaction,{
+          publicKey:enrolled.publicKey,reservationMac
+        });
+      signController.verifyReplay=(transaction,reservationMac)=>
+        assertMacKeychainSignerReplayDenied(helper,transaction,{
+          reservationMac
+        });
+      console.log('PASS: Existing controller Keychain public identity pinned before the native host is code signed. SHA256: '+enrolled.sha256);
+    }
     if(signer)writeFileSync(join(temp,'BBXTestPinnedControllerKey.h'),
       formatPinnedMacRsaPublicHeader(signer.publicKey),{mode:0o600,flag:'wx'});
     const app=join(temp,'BlackBoxTransferReceiptHost.app');
@@ -348,8 +470,9 @@ async function main(){
       '-DBBX_TEST_EXTERNAL_REVIEW_HANDOFF=1',
       ...(rsa?['-DBBX_TEST_RSA_CONTROLLER_HANDOFF=1','-I',temp]:[]),
       ...(durable?['-DBBX_TEST_DURABLE_REPLAY=1']:[]),
-      ...(restart||crashPhase?['-DBBX_TEST_DURABLE_WORKER_RESTART=1']:[]),
-      ...(crashPhase?['-DBBX_TEST_CRASH_RECONCILE=1']:[])];
+      ...(restart||crashPhase||suite?['-DBBX_TEST_DURABLE_WORKER_RESTART=1']:[]),
+      ...(crashPhase||suite?['-DBBX_TEST_CRASH_RECONCILE=1']:[]),
+      ...(suite?['-DBBX_TEST_KEYCHAIN_FULL_SUITE=1']:[])];
     command('/usr/bin/xcrun',['clang',...flags,'-o',host,
       join(native,'ReviewedTransferHost.m'),
       '-framework','Foundation','-framework','LocalAuthentication',
@@ -374,9 +497,30 @@ async function main(){
       throw Error('Signing Team ID mismatch; native review denied.');
     verifyWorkerSandbox(service);
     console.log('PASS: Apple Development-signed native Touch ID host and sandboxed XPC worker verified with matching Team IDs.');
-    if(mode==='handoff'||mode==='handoff-rsa'||durable){
+    if(suite){
+      // Three DISTINCT HMAC reviews, signed by ONE pre-enrolled Keychain
+      // identity, all checked by the SAME signed sandboxed worker build.
+      // No review, payload or nonce is ever automatically retried.
+      for(const [name,options] of [
+        ['restart',{restart:true}],
+        ['crash-before',{crashPhase:'before'}],
+        ['crash-after',{crashPhase:'after'}]
+      ]){
+        const auditDir=join(temp,'suite-'+name);
+        mkdirSync(auditDir,{mode:0o700});
+        console.log('ACTION: Keychain integrated synthetic '+name+' acceptance.');
+        await auditedHandoff(host,auditDir,{
+          signController,durable:true,...options
+        });
+      }
+      console.log('PASS: One pinned Keychain controller identity passed native consent, signed XPC durable replay/restart and both uncertain-crash gates across three separate synthetic reviews.');
+      return;
+    }
+    if(mode==='handoff'||mode==='handoff-rsa'||durable||keychain){
       await auditedHandoff(host,temp,{
-        privateKey:signer?.privateKey??null,durable,restart,crashPhase
+        privateKey:signer?.privateKey??null,signController,
+        durable,restart,crashPhase,
+        denyController:mode==='handoff-rsa-keychain-deny'
       });
       return;
     }
