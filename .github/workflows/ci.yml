@@ -38,6 +38,9 @@ jobs:
       - run: node --check examples/mcp-macos-xpc-transfer-receipt.mjs
       - run: node --check examples/mcp-macos-xpc-signed-peers.mjs
       - run: node --check examples/mcp-macos-xpc-inbound-signed.mjs
+      - run: node --check examples/mcp-macos-xpc-native-reviewed.mjs
+      - run: node --check examples/mcp-macos-reviewed-contract-vector.mjs
+      - run: node --check src/macos-reviewed-transaction.mjs
       - run: node --check src/macos-native-transfer-verifier.mjs
       - run: node --check src/macos-signer-trust.mjs
       - run: node --check src/macos-transfer-intent.mjs
@@ -48,6 +51,9 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Build native macOS fixture helpers with implicit declarations forbidden
         shell: bash
         run: |
@@ -67,7 +73,42 @@ jobs:
           xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -o "$out/SignedTransferReceiptWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
           xcrun clang "${flags[@]}" -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -o "$out/SignedInboundHost" native/macos/xpc/SignedInboundHost.c
           xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -DBBX_TEST_SIGNED_INBOUND_EVIDENCE=1 -o "$out/SignedInboundWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
-          echo "PASS: Ten native fixture executables compiled with Apple's SDK; no signed-peer or GUI/XPC execution was attempted."
+          xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -DBBX_TEST_NATIVE_REVIEWED_RECEIPT=1 -DBBX_TEST_EXTERNAL_REVIEW_HANDOFF=1 -o "$out/ReviewedTransferHost" native/macos/xpc/ReviewedTransferHost.m -framework Foundation -framework LocalAuthentication
+          xcrun clang "${flags[@]}" -fno-objc-arc -DBBX_TEST_SIGNED_PEER_REQUIREMENT=1 -DBBX_TEST_NATIVE_REVIEWED_RECEIPT=1 -o "$out/ReviewedTransferWorker" native/macos/xpc/TransferReceiptService.m -framework Foundation
+          xcrun clang "${flags[@]}" -o "$out/ReviewedTransactionVector" native/macos/xpc/ReviewedTransactionVector.c
+          native_tx=$("$out/ReviewedTransactionVector")
+          node_tx=$(node examples/mcp-macos-reviewed-contract-vector.mjs)
+          if [ "$native_tx" != "$node_tx" ] || [ "${#native_tx}" -ne 64 ]; then
+            echo "ERROR: Native and Node canonical review transactions differ."
+            exit 1
+          fi
+          echo "PASS: Native C and Node derive identical canonical reviewed transaction IDs from a fixed synthetic test vector."
+          xcrun clang "${flags[@]}" -o "$out/ReviewedHandoffVector" native/macos/xpc/ReviewedHandoffVector.c
+          node examples/mcp-macos-reviewed-contract-vector.mjs --handoff > "$out/review-wire.txt"
+          "$out/ReviewedHandoffVector" valid < "$out/review-wire.txt"
+          sed 's/^version=1$/version=2/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^noteName=bbx-test-reviewed.txt$/noteName=bbx-test-other.txt/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^transactionId=./transactionId=f/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^reviewId=1/reviewId=f/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^nonce=a/nonce=f/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^sha256=6/sha256=f/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^byteLength=39$/byteLength=039/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^issuedAt=1790000000000$/issuedAt=01790000000000/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed 's/^operation=import$/operation=export/' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          sed '$d' "$out/review-wire.txt" | "$out/ReviewedHandoffVector" invalid
+          (cat "$out/review-wire.txt"; printf 'approved=true\n') | "$out/ReviewedHandoffVector" invalid
+          echo "PASS: Native handoff envelope parser accepts only exact preissued synthetic reviewed data."
+          xcrun clang "${flags[@]}" -o "$out/ReviewedAuthorityVector" native/macos/xpc/ReviewedAuthorityVector.c
+          node examples/mcp-macos-reviewed-contract-vector.mjs --auth > "$out/authority-wire.txt"
+          "$out/ReviewedAuthorityVector" valid < "$out/authority-wire.txt"
+          node examples/mcp-macos-reviewed-contract-vector.mjs --auth-bad-mac | "$out/ReviewedAuthorityVector" invalid
+          node examples/mcp-macos-reviewed-contract-vector.mjs --auth-bad-reservation | "$out/ReviewedAuthorityVector" invalid
+          node examples/mcp-macos-reviewed-contract-vector.mjs --auth-forged-review | "$out/ReviewedAuthorityVector" invalid
+          sed 's/^version=1$/version=2/' "$out/authority-wire.txt" | "$out/ReviewedAuthorityVector" invalid
+          sed '$d' "$out/authority-wire.txt" | "$out/ReviewedAuthorityVector" invalid
+          (cat "$out/authority-wire.txt"; printf 'approved=true\n') | "$out/ReviewedAuthorityVector" invalid
+          echo "PASS: Independent native HMAC contract verification rejects recomputed digest forgery; fixture key is PUBLIC, no controller authority proven."
+          echo "PASS: Fifteen native fixture executables compiled with Apple's SDK; no signed-peer or GUI/XPC execution was attempted."
   official-mcp-sdk-interop:
     runs-on: ubuntu-latest
     steps:
