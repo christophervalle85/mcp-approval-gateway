@@ -13,6 +13,9 @@ import {AuditStore} from '../src/audit.mjs';
 import {createMacTransferIntent} from '../src/macos-transfer-intent.mjs';
 import {createAuditedMacTransferController} from '../src/macos-transfer-controller.mjs';
 import {
+  inspectMacSyntheticDispatchRecovery,classifyMacSyntheticUncertainReceipt
+} from '../src/macos-transfer-recovery.mjs';
+import {
   createCanonicalMacReviewedTransaction,encodeCanonicalMacReviewedHandoff
 } from '../src/macos-reviewed-transaction.mjs';
 import {
@@ -34,7 +37,13 @@ const marker=Object.freeze({
   'handoff-invalid':'BBX_REVIEWED_XPC_INVALID_HANDOFF_NO_AUTH_NO_XPC\n',
   'handoff-approved':'BBX_REVIEWED_XPC_PREISSUED_TOUCHID_ACCEPTED\n',
   'handoff-rsa-invalid':'BBX_REVIEWED_XPC_INVALID_RSA_HANDOFF_NO_AUTH_NO_XPC\n',
-  'handoff-rsa-approved':'BBX_REVIEWED_XPC_RSA_PREISSUED_TOUCHID_ACCEPTED\n'
+  'handoff-rsa-approved':'BBX_REVIEWED_XPC_RSA_PREISSUED_TOUCHID_ACCEPTED\n',
+  'handoff-rsa-durable-invalid':'BBX_REVIEWED_XPC_INVALID_DURABLE_RSA_HANDOFF_NO_AUTH_NO_XPC\n',
+  'handoff-rsa-durable-approved':'BBX_REVIEWED_XPC_RSA_DURABLE_TOUCHID_ACCEPTED\n',
+  'handoff-rsa-durable-replay':'BBX_REVIEWED_XPC_DURABLE_REPLAY_REJECTED\n',
+  'handoff-rsa-durable-restart':'BBX_REVIEWED_XPC_WORKER_RESTART_REPLAY_DENIED\n',
+  'handoff-rsa-crash-before':'BBX_REVIEWED_XPC_CRASH_BEFORE_NO_MARKER_NO_RETRY\n',
+  'handoff-rsa-crash-after':'BBX_REVIEWED_XPC_CRASH_AFTER_SPENT_NO_ACK_NO_RETRY\n'
 });
 export function assessNativeReviewedXpc(mode,outcome){
   if(!Object.hasOwn(marker,mode))
@@ -78,16 +87,28 @@ function verifyWorkerSandbox(worker){
  * The host does NOT authenticate the HMAC reservation: this is not a
  * production-ready authorization channel or a bearer-ticket design.
  */
-async function auditedHandoff(host,dir,{privateKey=null}={}){
+async function auditedHandoff(host,dir,{
+  privateKey=null,durable=false,restart=false,crashPhase=null
+}={}){
+  if(restart&&!durable)throw Error('Worker restart requires durable replay mode.');
+  if(crashPhase!==null&&(!durable||
+     !['before','after'].includes(crashPhase)))
+    throw Error('Synthetic crash requires signed durable replay mode.');
   const rsa=privateKey!==null;
-  const approveMode=rsa?'handoff-rsa-approved':'handoff-approved';
-  const invalidMode=rsa?'handoff-rsa-invalid':'handoff-invalid';
+  if(durable&&!rsa)throw Error('Durable native replay requires signed controller data.');
+  const approveMode=crashPhase?'handoff-rsa-crash-'+crashPhase:
+    durable?'handoff-rsa-durable-approved':
+    rsa?'handoff-rsa-approved':'handoff-approved';
+  const invalidMode=durable?'handoff-rsa-durable-invalid':
+    rsa?'handoff-rsa-invalid':'handoff-invalid';
   const bytes=Buffer.from('BBX synthetic Touch ID reviewed bytes.\n');
   const now=Date.now();
   const store=new AuditStore(join(dir,'handoff-audit.jsonl'),{
     externalReceiptFile:null
   });
   let callbackCount=0;
+  let signedCommittedWire=null;
+  let nativeCrashVerified=false;
   const controller=createAuditedMacTransferController({
     store,clock:Date.now,syntheticTimeoutMs:30000,
     syntheticTransport:context=>{
@@ -99,6 +120,7 @@ async function auditedHandoff(host,dir,{privateKey=null}={}){
       const wire=rsa?encodeMacReviewedRsaHandoff(context.transaction,{
         privateKey,reservationMac:store.verify().head
       }):encodeCanonicalMacReviewedHandoff(context.transaction);
+      if(durable)signedCommittedWire=Buffer.from(wire);
       const observed=spawnSync(host,[approveMode],{
         input:wire,encoding:'utf8',timeout:28000,maxBuffer:1024,
         env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
@@ -107,6 +129,12 @@ async function auditedHandoff(host,dir,{privateKey=null}={}){
         assessNativeReviewedXpc(approveMode,observed);
       }catch{
         // Unknown native outcome is never success or permission to retry.
+        return undefined;
+      }
+      if(crashPhase){
+        // A successful *diagnostic* means the worker actually died and a new
+        // instance observed the receipt marker. There was NO operation ACK.
+        nativeCrashVerified=true;
         return undefined;
       }
       return 'SYNTHETIC_ACCEPTED';
@@ -183,6 +211,45 @@ async function auditedHandoff(host,dir,{privateKey=null}={}){
   if(!controller.controller.decide(review.reviewId,'approve'))
     throw Error('Trusted local synthetic controller did not stage review.');
   console.log('ACTION: Authenticated test-harness handoff to signed host. Approve ONLY the Touch ID prompt for the fixed synthetic bytes.');
+  if(crashPhase){
+    let uncertain=false;
+    try{
+      await controller.host.dispatchSynthetic({
+        reviewId:review.reviewId,intent,bytes
+      });
+    }catch(error){
+      if(!/Synthetic dispatch uncertain/.test(error.message))throw error;
+      uncertain=true;
+    }
+    if(!uncertain||!nativeCrashVerified||callbackCount!==1)
+      throw Error('Controlled native crash and uncertain audit not proven.');
+    const reopened=new AuditStore(store.filename,{externalReceiptFile:null});
+    const report=inspectMacSyntheticDispatchRecovery(reopened);
+    const evidence=classifyMacSyntheticUncertainReceipt(report,{
+      reviewId:review.reviewId,
+      observation:crashPhase==='before'?'no-marker':'matching-marker'
+    });
+    if(evidence.status!=='unknown'||evidence.canRetry||
+       evidence.canClaimSuccess||report.inspectedRecords<6||
+       reopened.list({limit:1})[0]?.ruleId!=='MAC_TRANSFER_DISPATCH_UNCERTAIN')
+      throw Error('Unknown post-crash outcome was misclassified.');
+    try{
+      await controller.host.dispatchSynthetic({
+        reviewId:review.reviewId,intent,bytes
+      });
+      throw Error('Burned synthetic review unexpectedly replayed.');
+    }catch(error){
+      if(!/No unconsumed/.test(error.message))throw error;
+    }
+    if(callbackCount!==1)
+      throw Error('Native crash test launched more than one receipt.');
+    console.log(crashPhase==='before'?
+      'PASS: Verified worker crash before durable reservation, new worker observed NO_MARKER, and no retry or success was inferred.':
+      'PASS: Verified worker crash after durable reservation but before ACK, new worker observed MATCHING_MARKER, and no retry or success was inferred.');
+    console.log('PASS: Reopened HMAC audit kept the synthetic reservation UNCERTAIN; controller approval remained consumed and nonretryable.');
+    console.log('NOTE: Local synthetic receipt markers are not real file commits, and absence is not proof of nonexecution. Production recovery remains disabled.');
+    return;
+  }
   const result=await controller.host.dispatchSynthetic({
     reviewId:review.reviewId,intent,bytes
   });
@@ -203,8 +270,38 @@ async function auditedHandoff(host,dir,{privateKey=null}={}){
     if(!/No unconsumed/.test(error.message))throw error;
   }
   if(callbackCount!==1)throw Error('One-use native launch check failed.');
+  if(durable){
+    if(!signedCommittedWire)
+      throw Error('Missing durably reserved original signed handoff.');
+    // A new native HOST process submits the previously signed transaction.
+    // This proves worker filesystem continuity, but does not itself prove
+    // launchd restarted the XPC worker between these two host invocations.
+    const replay=spawnSync(host,['handoff-rsa-durable-replay'],{
+      input:signedCommittedWire,encoding:'utf8',
+      timeout:10000,maxBuffer:1024,
+      env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
+    });
+    assessNativeReviewedXpc('handoff-rsa-durable-replay',replay);
+    console.log('PASS: Separate signed native host process received durable worker nonce REPLAY for the identical RSA-reviewed transaction.');
+    if(restart){
+      // A separate signed native host instructs the matching OS-verified
+      // worker to exit. Native checks old PID == ESRCH, then a fresh PID
+      // and per-process instance, and durable REPLAY of identical signed bytes.
+      const outcome=spawnSync(host,['handoff-rsa-durable-restart'],{
+        input:signedCommittedWire,encoding:'utf8',
+        timeout:18000,maxBuffer:1024,
+        env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
+      });
+      assessNativeReviewedXpc('handoff-rsa-durable-restart',outcome);
+      console.log('PASS: OS-verified XPC worker exited, restarted with a distinct PID and instance, and denied the original signed nonce from persistent sandbox storage.');
+    }
+  }
   console.log('PASS: Single HMAC-audited synthetic reservation launched one signed native Touch ID/XPC transaction; consumed review could not be replayed.');
-  console.log(rsa?
+  console.log(restart?
+    'NOTE: Controlled worker exit and relaunch tested with fixed synthetic bytes. Production controller identity, trusted UI and actual import/export remain disabled.':
+    durable?
+    'NOTE: Test-only worker App Sandbox nonce marker persists; XPC worker restart is not proven. No independently provisioned controller identity, real file transfer or production authority.':
+    rsa?
     'NOTE: Public key pinned from an ephemeral local test issuer, not an independently provisioned controller identity. No trusted UI or durable replay; audit is disposable.':
     'NOTE: Local test controller decision and plain stdin record are not a production-authenticated handoff. Audit fixture is disposable.');
 }
@@ -215,14 +312,21 @@ async function main(){
     throw Error('Opt-in synthetic test must use MCP_SANDBOX=off.');
   const mode=process.argv[2];
   if(process.argv.length!==3 ||
-     (!['all','handoff','handoff-rsa','approved','cancel','expired'].includes(mode)))
-    throw Error('Expected one mode: all, handoff, handoff-rsa, approved, cancel or expired.');
+     (!['all','handoff','handoff-rsa','handoff-rsa-durable',
+        'handoff-rsa-durable-restart',
+        'handoff-rsa-crash-before','handoff-rsa-crash-after',
+        'approved','cancel','expired'].includes(mode)))
+    throw Error('Expected one mode: all, handoff, handoff-rsa, handoff-rsa-durable, handoff-rsa-durable-restart, handoff-rsa-crash-before, handoff-rsa-crash-after, approved, cancel or expired.');
   const identity=selectLocalDevelopmentIdentity(command(
     '/usr/bin/security',['find-identity','-v','-p','codesigning'],
     'Apple Development certificate discovery').stdout);
   const temp=mkdtempSync(join(tmpdir(),'bbx-native-reviewed-xpc-'));
   try{
-    const rsa=mode==='handoff-rsa';
+    const crashPhase=mode==='handoff-rsa-crash-before'?'before':
+      mode==='handoff-rsa-crash-after'?'after':null;
+    const restart=mode==='handoff-rsa-durable-restart';
+    const durable=mode==='handoff-rsa-durable'||restart||crashPhase!==null;
+    const rsa=mode==='handoff-rsa'||durable;
     const signer=rsa?createEphemeralMacControllerSigner():null;
     if(signer)writeFileSync(join(temp,'BBXTestPinnedControllerKey.h'),
       formatPinnedMacRsaPublicHeader(signer.publicKey),{mode:0o600,flag:'wx'});
@@ -242,7 +346,10 @@ async function main(){
       '-DBBX_TEST_SIGNED_PEER_REQUIREMENT=1',
       '-DBBX_TEST_NATIVE_REVIEWED_RECEIPT=1',
       '-DBBX_TEST_EXTERNAL_REVIEW_HANDOFF=1',
-      ...(rsa?['-DBBX_TEST_RSA_CONTROLLER_HANDOFF=1','-I',temp]:[])];
+      ...(rsa?['-DBBX_TEST_RSA_CONTROLLER_HANDOFF=1','-I',temp]:[]),
+      ...(durable?['-DBBX_TEST_DURABLE_REPLAY=1']:[]),
+      ...(restart||crashPhase?['-DBBX_TEST_DURABLE_WORKER_RESTART=1']:[]),
+      ...(crashPhase?['-DBBX_TEST_CRASH_RECONCILE=1']:[])];
     command('/usr/bin/xcrun',['clang',...flags,'-o',host,
       join(native,'ReviewedTransferHost.m'),
       '-framework','Foundation','-framework','LocalAuthentication',
@@ -267,8 +374,10 @@ async function main(){
       throw Error('Signing Team ID mismatch; native review denied.');
     verifyWorkerSandbox(service);
     console.log('PASS: Apple Development-signed native Touch ID host and sandboxed XPC worker verified with matching Team IDs.');
-    if(mode==='handoff'||mode==='handoff-rsa'){
-      await auditedHandoff(host,temp,{privateKey:signer?.privateKey??null});
+    if(mode==='handoff'||mode==='handoff-rsa'||durable){
+      await auditedHandoff(host,temp,{
+        privateKey:signer?.privateKey??null,durable,restart,crashPhase
+      });
       return;
     }
     // The combined test uses ONE signed app for all three independent
