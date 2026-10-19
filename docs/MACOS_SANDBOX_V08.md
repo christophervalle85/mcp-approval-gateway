@@ -1,5 +1,9 @@
 # v0.8 design gate: native macOS App Sandbox and XPC isolation
 
+> **Current result — October 19, 2026:** I completed on-device acceptance of the **locally Apple Development-signed** native required-mode MCP prototype. The installed host/worker passed signature, Team ID, entitlement, peer-identity and canonical Documents workspace verification. My separately signed **diagnostic build of the final worker source** demonstrated real OS denial of host-private file and reachable loopback access with allowed container scratch writes. Both **legacy and modern** `MCP_SANDBOX=required` gateway-to-XPC-to-audit acceptance runs passed. I also accepted the separate operator-only real-byte import/export negative matrix and integrated synthetic Keychain RSA replay/crash suite. **The Node controller is still unsandboxed; the native worker handles only bounded synthetic notes; this is not Developer ID/notarized production distribution or an arbitrary MCP transfer service.** I maintain the authoritative results and unresolved limits in [my v0.8 native acceptance record](v0.8-final-native-acceptance.md).
+
+> **Reading this journal:** I am preserving the sections below as a dated, chronological **engineering history**. Labels such as “pending,” “next gate,” or “macOS required mode refuses” describe each *historical phase*, not the current accepted local-prototype state. My older phase design sometimes required **production Developer ID** before enabling required mode; the final v0.8 prototype deliberately narrowed that gate to a locally pinned Apple Development-signed installation and real on-device testing. That production requirement is still not met. References below to v0.7 as the stable version are historical too.
+
 **Status: feasibility research and native boundary probe, NOT a production MCP sandbox.**
 v0.7 stays the stable version until this passes on a real Mac.
 
