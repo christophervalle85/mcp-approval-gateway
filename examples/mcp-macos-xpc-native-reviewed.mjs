@@ -133,7 +133,8 @@ async function auditedHandoff(host,dir,{
       if(last?.ruleId!=='MAC_TRANSFER_DISPATCH_RESERVED' ||
          last.approvalId!==context.reviewId)return undefined;
       const wire=signController?
-        signController(context.transaction,store.verify().head):
+        signController(context.transaction,store.verify().head,
+                       dirname(store.filename)):
         rsa?encodeMacReviewedRsaHandoff(context.transaction,{
           privateKey,reservationMac:store.verify().head
         }):encodeCanonicalMacReviewedHandoff(context.transaction);
@@ -141,7 +142,8 @@ async function auditedHandoff(host,dir,{
         // The second native helper MUST exit with the exact spent-nonce
         // status, never with a generic failure or another signature.
         signerReplayDenied=signController.verifyReplay(
-          context.transaction,store.verify().head);
+          context.transaction,store.verify().head,
+          dirname(store.filename));
       }
       if(denyController){
         // An actual signature after the operator was instructed to cancel
@@ -393,7 +395,7 @@ async function auditedHandoff(host,dir,{
   if(signController)console.log('PASS: Native controller signing nonce was durably consumed: a second signer process refused identical review without reissuing a signature.');
   if(signController)console.log('PASS: Pre-enrolled macOS Keychain RSA controller identity signed the exact synthetic audited handoff; genuine signed-field mutations were rejected before host Touch ID/XPC and no private key bytes reached Node.');
   console.log(signController?
-    'NOTE: Persistent Keychain identity and native biometric consent tested with synthetic data. This signer does not independently authenticate the Node HMAC checkpoint; same-user Keychain access and production controller authority are NOT proven. Real import/export remains disabled.':
+    'NOTE: Persistent Keychain identity and native biometric consent tested with synthetic data. The native signer independently recomputes the HMAC audit checkpoint, but Node controls the audit secret and local files; same-user Keychain access and production controller authority are NOT proven. Real import/export remains disabled.':
     restart?
     'NOTE: Controlled worker exit and relaunch tested with fixed synthetic bytes. Production controller identity, trusted UI and actual import/export remain disabled.':
     durable?
@@ -440,13 +442,13 @@ async function main(){
       writeFileSync(join(temp,'BBXTestPinnedControllerKey.h'),
         formatPinnedMacRsaPublicHeader(enrolled.publicKey),
         {mode:0o600,flag:'wx'});
-      signController=(transaction,reservationMac)=>
+      signController=(transaction,reservationMac,auditDirectory)=>
         signMacKeychainReviewedTransaction(helper,transaction,{
-          publicKey:enrolled.publicKey,reservationMac
+          publicKey:enrolled.publicKey,reservationMac,auditDirectory
         });
-      signController.verifyReplay=(transaction,reservationMac)=>
+      signController.verifyReplay=(transaction,reservationMac,auditDirectory)=>
         assertMacKeychainSignerReplayDenied(helper,transaction,{
-          reservationMac
+          reservationMac,auditDirectory
         });
       console.log('PASS: Existing controller Keychain public identity pinned before the native host is code signed. SHA256: '+enrolled.sha256);
     }
