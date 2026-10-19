@@ -11,7 +11,7 @@
  * and audit keys are still same-user local, not independent trust anchors.
  */
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {homedir,tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -163,11 +163,14 @@ async function main(){
     throw Error('Explicit MCP_SANDBOX=off required; normal MCP gateway is unchanged.');
   const mode=process.argv[2],name=process.argv[3]??null;
   const buildOnly=mode==='build-check'&&process.argv.length===3;
-  const fixtureImport=mode==='fixture-import'&&process.argv.length===3;
-  if(!buildOnly&&!fixtureImport&&(!(['import','export'].includes(mode))||
+  const fixtureImport=['fixture-import','fixture-oversize','fixture-cancel']
+    .includes(mode)&&process.argv.length===3;
+  const rejectOverwrite=mode==='fixture-export-overwrite'&&
+    process.argv.length===4&&note.test(name??'');
+  if(!buildOnly&&!fixtureImport&&!rejectOverwrite&&(!(['import','export'].includes(mode))||
      (mode==='import'&&process.argv.length!==3)||
      (mode==='export'&&(process.argv.length!==4||!note.test(name)))))
-    throw Error('Use build-check, fixture-import, import, or export followed by the EXACT bbx-test-UUID.txt printed after a successful import.');
+    throw Error('Use build-check, fixture-import, fixture-cancel, fixture-oversize, import, export <note>, or fixture-export-overwrite <note>.');
   const identity=selectLocalDevelopmentIdentity(command('/usr/bin/security',[
     'find-identity','-v','-p','codesigning'
   ],'Apple Development identity lookup').stdout);
@@ -184,8 +187,14 @@ async function main(){
     const fixture=fixtureImport?
       join(temp,'bbx-test-operator-fixture.txt'):null;
     if(fixture!==null)
-      writeFileSync(fixture,'BBX disposable operator transfer fixture\n',
+      writeFileSync(fixture,mode==='fixture-oversize'?'X'.repeat(2001):
+        'BBX disposable operator transfer fixture\n',
         {mode:0o600,flag:'wx'});
+    const existing=rejectOverwrite?
+      join(temp,'bbx-test-preexisting.txt'):null;
+    const existingBytes='BBX existing destination preserved\n';
+    if(existing!==null)
+      writeFileSync(existing,existingBytes,{mode:0o600,flag:'wx'});
     const folder=join(homedir(),'Library','Application Support',
                       'AgentBlackBox','OperatorTransfer');
     mkdirSync(folder,{recursive:true,mode:0o700});
@@ -195,20 +204,51 @@ async function main(){
     auditEvent(store,'MAC_OPERATOR_TRANSFER_OPENED','review','pending',
       'Separate signed native operator transfer initiated; no operation claimed.');
     console.log('PASS: Native operator host and sandboxed XPC worker verified with matching Apple Team ID; worker requires OS-verified incoming host.');
-    console.log(fixtureImport?
+    console.log(rejectOverwrite?
+      'ACTION: Verify the native host refuses exclusive export onto a disposable preexisting file. No picker or Touch ID is needed for the negative test.':
+      mode==='fixture-cancel'?
+      'ACTION: Click Cancel in the native file picker. Do NOT select a file or approve Touch ID.':
+      mode==='fixture-oversize'?
+      'ACTION: Select ONLY bbx-test-operator-fixture.txt (2001 bytes). It MUST deny before Touch ID/XPC.':
+      fixtureImport?
       'ACTION: Select ONLY bbx-test-operator-fixture.txt from the opened private test directory; approve Touch ID only for this generated fixture.':
       mode==='import'?
       'ACTION: Select one small, NON-SENSITIVE text file in the native Open Panel and approve fresh Touch ID.':
       'ACTION: Choose a NEW export destination in the Save Panel and approve fresh Touch ID. Existing files are never overwritten.');
-    const observed=spawnSync(host,fixtureImport?['import-fixture',fixture]:
+    const observed=spawnSync(host,rejectOverwrite?
+      ['export-overwrite-test',name,existing]:
+      fixtureImport?['import-fixture',fixture]:
       mode==='import'?[mode]:[mode,name],{
       encoding:'utf8',timeout:130000,maxBuffer:4096,
       env:{PATH:'/usr/bin:/bin',LANG:'C',HOME:homedir(),TMPDIR:tmpdir()}
     });
-    if(observed.status===83&&!observed.error&&!observed.signal&&
-       observed.stdout===''&&observed.stderr===''){
+    if(rejectOverwrite){
+      if(!observed.error&&!observed.signal&&observed.status===0&&
+         observed.stdout==='BBX_OPERATOR_EXPORT_OVERWRITE_DENIED\n'&&
+         observed.stderr===''&&
+         readFileSync(existing,'utf8')===existingBytes){
+        auditEvent(store,'MAC_OPERATOR_TRANSFER_OVERWRITE_DENIED','block','blocked',
+          'Existing exclusive-export fixture retained exact original bytes; no write or overwrite accepted.');
+        console.log('PASS: Native signed XPC export rejected the existing destination and verified unchanged original fixture bytes.');
+        return;
+      }
+      auditEvent(store,'MAC_OPERATOR_TRANSFER_UNCERTAIN','block','error',
+        'Existing export fixture was not proven unchanged; investigate manually.');
+      throw Error('Native exclusive-export overwrite negative acceptance failed.');
+    }
+    const strictPickerCancel=fixtureImport&&observed.status===83&&
+      !observed.error&&!observed.signal&&observed.stderr===''&&
+      observed.stdout==='BBX_OPERATOR_IMPORT_CANCELLED_PICKER\n';
+    const biometricCancel=observed.status===83&&!observed.error&&
+      !observed.signal&&observed.stderr===''&&observed.stdout==='';
+    if(strictPickerCancel||biometricCancel){
+      if(mode==='fixture-oversize')
+        throw Error('Oversized file must be explicitly rejected, not cancelled.');
+      if(mode==='fixture-cancel'&&!strictPickerCancel)
+        throw Error('Fixture negative gate requires explicit picker cancellation before Touch ID.');
       auditEvent(store,'MAC_OPERATOR_TRANSFER_CANCELLED','block','blocked',
-        'Native picker or native biometric consent explicitly cancelled.');
+        strictPickerCancel?'Native file picker explicitly cancelled before dispatch.':
+          'Native operator authorization explicitly cancelled.');
       console.log('PASS: Operator cancellation denied the transfer; no receipt accepted.');
       return;
     }
@@ -218,8 +258,17 @@ async function main(){
       auditEvent(store,'MAC_OPERATOR_TRANSFER_DENIED','block','blocked',
         'Native pre-dispatch file selection denied at '+reason+
         '; no XPC file write was attempted.');
+      if(mode==='fixture-oversize'&&reason==='SOURCE_SIZE'){
+        console.log('PASS: Exact selected 2001-byte fixture rejected before Touch ID and XPC dispatch; HMAC denial recorded.');
+        return;
+      }
       throw Error('Native import safely rejected before XPC dispatch: '+reason+
         '. No file path or contents were logged.');
+    }
+    if(mode==='fixture-oversize'||mode==='fixture-cancel'){
+      auditEvent(store,'MAC_OPERATOR_TRANSFER_UNEXPECTED','block','error',
+        'Negative fixture unexpectedly progressed beyond its specified denial.');
+      throw Error('Negative fixture did not produce required explicit denial.');
     }
     if(observed.status===87&&!observed.error&&!observed.signal&&
        observed.stdout===''&&observed.stderr===''){
