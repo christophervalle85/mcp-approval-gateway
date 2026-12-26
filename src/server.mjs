@@ -73,10 +73,11 @@ export function createBlackBoxServer({ dataFile = join(root, 'data', 'audit.json
   };
   store.on('event', onEvent);
 
-  const server = createHttpServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
     const host = req.headers.host ?? '';
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return sendJson(res, 403, { error: 'Local host required.' });
-    const url = new URL(req.url ?? '/', `http://${host}`);
+    let url;
+    try { url = new URL(req.url ?? '/', `http://${host}`); } catch { return sendJson(res, 400, { error: 'Invalid request address.' }); }
     if (req.method === 'GET' && url.pathname === '/api/health') return sendJson(res, 200, { ok: true, version: appVersion, mode: 'local-only' });
     if (req.method === 'GET' && url.pathname === '/api/audit/incidents') {
       try {
@@ -220,9 +221,10 @@ export function createBlackBoxServer({ dataFile = join(root, 'data', 'audit.json
     if (req.method === 'POST' && url.pathname === '/api/mcp/approval') {
       // Only the trusted local MCP gateway may place requests in the approval queue.
       const credential = req.headers.authorization;
-      const candidate = typeof credential === 'string' && credential.startsWith('Bearer ') ? credential.slice(7) : '';
-      const valid = candidate.length === controllerToken.length &&
-        timingSafeEqual(Buffer.from(candidate), Buffer.from(controllerToken));
+      const candidate = Buffer.from(typeof credential === 'string' && credential.startsWith('Bearer ') ? credential.slice(7) : '');
+      const expected = Buffer.from(controllerToken);
+      // Compare byte lengths: timingSafeEqual throws when they differ.
+      const valid = candidate.length === expected.length && timingSafeEqual(candidate, expected);
       if (!valid || req.headers.origin !== undefined ||
           !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
         return sendJson(res, 403, { error: 'Authorized local MCP gateway required.' });
@@ -342,6 +344,14 @@ export function createBlackBoxServer({ dataFile = join(root, 'data', 'audit.json
       return res.end(readFileSync(file));
     }
     sendJson(res, 404, { error: 'Not found.' });
+  };
+  // A request that fails unexpectedly must end that request, not the whole server.
+  const server = createHttpServer((req, res) => {
+    handleRequest(req, res).catch(error => {
+      console.error('Request failed:', error.message);
+      if (res.headersSent) res.destroy();
+      else sendJson(res, 500, { error: 'Request failed.' });
+    });
   });
   const originalClose = server.close.bind(server);
   server.close = callback => {
