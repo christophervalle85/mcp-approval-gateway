@@ -55,7 +55,7 @@ It then replays only missing bytes, verifies the complete chain, and removes the
 
 ## Incident visibility
 
-`GET /api/audit/incidents` reports verified state or `RECOVERY_REQUIRED` / `AUDIT_INTEGRITY_FAILURE` / `EXTERNAL_CHECKPOINT_MISMATCH` without exposing raw logs, HMAC secrets or signing keys. The dashboard Protection status panel reflects those states. When the audit store **cannot open at startup**, the server intentionally refuses to start; inspect with `npm run audit:verify` and preserve evidence rather than reinitializing the store.
+`GET /api/audit/incidents` reports verified state or `RECOVERY_REQUIRED` / `AUDIT_INTEGRITY_FAILURE` / `EXTERNAL_CHECKPOINT_MISMATCH` without exposing raw logs, HMAC secrets or signing keys. If one of those failures is reported, the dashboard replaces every page with an alert that names it. When the audit store **cannot open at startup**, the server intentionally refuses to start; inspect with `npm run audit:verify` and preserve evidence rather than reinitializing the store.
 
 Optional `MCP_EXTERNAL_RECEIPT_FILE=/absolute/path/accepted-receipt.json` enables on-request local comparison against a receipt copied from independent storage. Since a local receipt copy can be altered by the compromised host user, treat this as an operator convenience, not an independent verification boundary. On failure it responds with 503 and no protected operation should be interpreted as safe.
 
