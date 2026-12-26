@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import fs, { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, rmSync, unlinkSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,3 +124,63 @@ test('a named pipe is refused without waiting for a writer', () => fixture(works
   assert.equal(result.error, undefined);
   assert.match(result.stderr, /Only ordinary files/);
 }));
+test('files with more than one name are blocked by policy and reader', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'blackbox-hard-links-'));
+  try {
+    const workspace = join(root, 'workspace'); mkdirSync(workspace);
+    writeFileSync(join(root, 'outside.txt'), 'private');
+    writeFileSync(join(workspace, '.env'), 'private');
+    writeFileSync(join(workspace, 'plain.txt'), 'hello');
+    writeFileSync(join(workspace, 'first.txt'), 'shared');
+    linkSync(join(workspace, '.env'), join(workspace, 'hidden-link.txt'));
+    linkSync(join(root, 'outside.txt'), join(workspace, 'outside-link.txt'));
+    linkSync(join(workspace, 'first.txt'), join(workspace, 'second.txt'));
+    symlinkSync('hidden-link.txt', join(workspace, 'alias.txt'));
+    const read = createDemoAdapters(workspace)['file.read'];
+    for (const path of ['hidden-link.txt', 'outside-link.txt', 'first.txt', 'second.txt', 'alias.txt']) {
+      const decision = check('file.read', { path }, workspace);
+      assert.equal(decision.decision, 'block', path);
+      assert.equal(decision.ruleId, 'DENY_LINKED_FILE', path);
+      assert.match(decision.reason, /more than one name/, path);
+      await assert.rejects(read({ path }), /boundary validation/, path);
+    }
+    // The stored name still decides first when it is a restricted one.
+    assert.equal(check('file.read', { path: '.env' }, workspace).ruleId, 'DENY_SENSITIVE_FILE');
+    assert.equal(check('file.read', { path: 'plain.txt' }, workspace).decision, 'allow');
+    assert.equal((await read({ path: 'plain.txt' })).value, 'hello');
+    // A file with a single name is an ordinary file again.
+    unlinkSync(join(workspace, 'second.txt'));
+    assert.equal(check('file.read', { path: 'first.txt' }, workspace).decision, 'allow');
+    assert.equal((await read({ path: 'first.txt' })).value, 'shared');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test('the reader checks the opened file for other names, not only the path', t => fixture((workspace, root) => {
+  const path = join(workspace, 'safe.txt');
+  const open = fs.openSync;
+  let swapped = false;
+  // Replace the file after the path check and just before it is opened.
+  const mock = t.mock.method(fs, 'openSync', (...args) => {
+    if (!swapped) { swapped = true; unlinkSync(path); linkSync(join(root, 'secret.txt'), path); }
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => readWorkspaceFile('safe.txt', workspace), /more than one name/); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(swapped, true);
+}));
+test('a write to a file with more than one name is blocked before review, and new notes still work', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'blackbox-linked-write-'));
+  try {
+    writeFileSync(join(root, '.env'), 'private');
+    linkSync(join(root, '.env'), join(root, 'linked.txt'));
+    const write = createDemoAdapters(root)['file.write'];
+    const linked = { path: 'linked.txt', content: 'replacement' };
+    assert.equal(check('file.write', linked, root).ruleId, 'DENY_LINKED_FILE');
+    await assert.rejects(write(linked), /security policy/);
+    assert.equal(readFileSync(join(root, '.env'), 'utf8'), 'private');
+    const fresh = { path: 'fresh.txt', content: 'new note' };
+    assert.equal(check('file.write', fresh, root).ruleId, 'REQUIRE_NOTE_APPROVAL');
+    await write(fresh);
+    assert.equal(readFileSync(join(root, 'fresh.txt'), 'utf8'), 'new note');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
+import { linkSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -267,10 +267,14 @@ test('modern stdio cancellation during cold downstream discovery prevents tool d
 }));
 
 test('the notes server checks files itself, without relying on the gateway',async()=>{
-  const root=mkdtempSync(join(tmpdir(),'bb-notes-'));
+  const base=mkdtempSync(join(tmpdir(),'bb-notes-'));
+  const root=join(base,'workspace');mkdirSync(root);
+  writeFileSync(join(base,'outside.txt'),'PRIVATE_VALUE');
   writeFileSync(join(root,'notes.txt'),'plain note');
   writeFileSync(join(root,'.env'),'PRIVATE_VALUE');
   symlinkSync('.env',join(root,'alias.txt'));
+  linkSync(join(root,'.env'),join(root,'hidden-link.txt'));
+  linkSync(join(base,'outside.txt'),join(root,'outside-link.txt'));
   const child=spawn(process.execPath,[join(project,'examples/mcp-notes-server.mjs')],{
     env:{...process.env,BLACKBOX_WORKSPACE_ROOT:root},stdio:['pipe','pipe','inherit']
   });
@@ -278,13 +282,34 @@ test('the notes server checks files itself, without relying on the gateway',asyn
   const read=path=>peer.request('tools/call',{name:'read_note',arguments:{path}});
   try{
     assert.equal((await read('notes.txt')).content[0].text,'plain note');
-    for(const path of ['.env','alias.txt','missing.txt',undefined]){
+    for(const path of ['.env','alias.txt','hidden-link.txt','outside-link.txt','missing.txt',undefined]){
       const reply=await read(path);
       assert.equal(reply.isError,true,String(path));
       assert.doesNotMatch(JSON.stringify(reply),/PRIVATE_VALUE/);
     }
+    const created=await peer.request('tools/call',{name:'write_note',arguments:{path:'fresh.txt',content:'new note'}});
+    assert.equal(created.isError,undefined);
+    assert.equal(readFileSync(join(root,'fresh.txt'),'utf8'),'new note');
   }finally{
     const exited=once(child,'exit');peer.close();await exited;
-    rmSync(root,{recursive:true,force:true});
+    rmSync(base,{recursive:true,force:true});
   }
 });
+
+test('MCP refuses a file with more than one name before forwarding, and logs only the rule and requested name',()=>fixture(async({root,workspaceRoot,client,controller,dataFile})=>{
+  writeFileSync(join(root,'outside-target.txt'),'PRIVATE_VALUE');
+  linkSync(join(root,'outside-target.txt'),join(workspaceRoot,'linked.txt'));
+  await client.initialize();
+  for(const [name,args] of [['read_note',{path:'linked.txt'}],['write_note',{path:'linked.txt',content:'replacement'}]]){
+    const reply=await client.request('tools/call',{name,arguments:args}).p;
+    assert.equal(reply.result.isError,true,name);
+    assert.equal(reply.result.content[0].text,'Denied: DENY_LINKED_FILE',name);
+  }
+  assert.equal(controller.approvalQueue.list().length,0);
+  const events=controller.store.list();
+  assert.deepEqual(events.map(event=>[event.ruleId,event.outcome]),[['DENY_LINKED_FILE','blocked'],['DENY_LINKED_FILE','blocked']]);
+  const log=readFileSync(dataFile,'utf8');
+  assert.match(log,/linked\.txt/);
+  assert.doesNotMatch(log,/PRIVATE_VALUE|outside-target/);
+  assert.equal(readFileSync(join(root,'outside-target.txt'),'utf8'),'PRIVATE_VALUE');
+}));
