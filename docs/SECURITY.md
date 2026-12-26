@@ -24,7 +24,7 @@ The server listens on loopback only, validates Host, requires a same-origin JSON
 
 ## Filesystem / race limitations
 
-Reads are confined to a workspace using canonical path checks before execution, including symlink boundary checks. A write-capable adversary racing filesystem changes could undermine simple path checks. Real production containment needs an OS sandbox, file descriptor based confinement, privileges dropped, mount isolation, and resource limits.
+Reads are confined to a workspace using canonical path checks before execution, including symlink boundary checks. Hidden files and common key and credential files are refused by name, both as requested and after links are resolved. File contents are not inspected, so a secret saved in an ordinary note is not detected. A write-capable adversary racing filesystem changes could undermine simple path checks. Real production containment needs an OS sandbox, file descriptor based confinement, privileges dropped, mount isolation, and resource limits.
 
 ## MCP v0.4 security boundary
 

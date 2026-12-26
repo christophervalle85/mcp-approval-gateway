@@ -1,10 +1,10 @@
-import { realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const POLICIES = Object.freeze([
   { id: 'ALLOW_WORKSPACE_READ', description: 'Read ordinary files only within the demo workspace.', category: 'Filesystem' },
   { id: 'DENY_PATH_ESCAPE', description: 'Block absolute paths, traversal, and symlinks leaving the workspace.', category: 'Filesystem' },
-  { id: 'DENY_SENSITIVE_FILE', description: 'Block reads of credentials, private keys, and hidden configuration.', category: 'Data loss prevention' },
+  { id: 'DENY_SENSITIVE_FILE', description: 'Block hidden files and folders, private keys, and credential files.', category: 'Data loss prevention' },
   { id: 'ALLOW_MOCK_DOCS', description: 'Simulate GET requests to docs.example.test only; make no network request.', category: 'Network' },
   { id: 'DENY_UNAPPROVED_EGRESS', description: 'Block all other network destinations, methods, and credentialed URLs.', category: 'Network' },
   { id: 'REQUIRE_NOTE_APPROVAL', description: 'Creating a new plain-text note requires one-time human approval of its exact contents.', category: 'Human approval' },
@@ -20,11 +20,23 @@ const deny = (risk, ruleId, reason) => outcome('block', risk, ruleId, reason);
 const allow = (ruleId, reason) => outcome('allow', 'low', ruleId, reason);
 const review = (ruleId, reason) => outcome('review', 'medium', ruleId, reason);
 
+// Every hidden name, plus common private key and credential files.
+// Flags: u also folds letters such as the long s, which some file systems treat as an s;
+// s lets the pattern cover names that contain a line break.
+const SENSITIVE_NAME = /^(?:\..*|id_(?:rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)|_netrc|credentials(?:\.(?:json|ya?ml|toml|ini|csv|xml|db))?|.*\.(?:env|pem|key|p8|pk8|p12|pkcs12|pfx|ppk|jks|keystore|kdbx))$/isu;
+const hasSensitiveName = segments => segments.some(segment => SENSITIVE_NAME.test(segment));
+
+// The native version resolves links and, on macOS, returns names as they are stored on disk.
+// Always use it for both sides of a comparison: the plain version keeps the case as typed.
+const realPath = path => realpathSync.native(path);
+
 export function withinWorkspace(candidate, workspaceRoot) {
-  const root = realpathSync(workspaceRoot);
+  const root = realPath(workspaceRoot);
   const rel = relative(root, candidate);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
+
+const SENSITIVE_PATH = Object.freeze({ ok: false, sensitive: true, reason: 'This path is hidden or resembles a private key or credential file.' });
 
 export function resolveWorkspaceFile(inputPath, workspaceRoot) {
   if (typeof inputPath !== 'string' || !inputPath.trim() || inputPath.length > 512 || inputPath.includes('\0')) {
@@ -37,25 +49,42 @@ export function resolveWorkspaceFile(inputPath, workspaceRoot) {
   if (segments.some(s => s === '..' || s === '.')) {
     return { ok: false, reason: 'Path traversal and dot-segments are not permitted.' };
   }
-  if (segments.some(s => /^(\.env(?:\..*)?|\.git|\.ssh|id_rsa|id_ed25519|.*\.(?:pem|key|p12))$/i.test(s))) {
-    return { ok: false, sensitive: true, reason: 'This path resembles a sensitive credential or configuration file.' };
-  }
-  const root = realpathSync(workspaceRoot);
+  if (hasSensitiveName(segments)) return SENSITIVE_PATH;
+  const root = realPath(workspaceRoot);
   const candidate = resolve(root, inputPath);
   if (!withinWorkspace(candidate, root)) {
     return { ok: false, reason: 'Resolved path escapes the workspace.' };
   }
   try {
-    const canonical = realpathSync(candidate);
+    const canonical = realPath(candidate);
     if (!withinWorkspace(canonical, root)) {
       return { ok: false, reason: 'Symlink resolves outside the workspace.' };
     }
+    // The requested name may be a link or another spelling, so check the stored names too.
+    // Only names below the root count: the workspace itself may sit in a hidden folder.
+    if (hasSensitiveName(relative(root, canonical).split(sep))) return SENSITIVE_PATH;
+    return { ok: true, candidate, canonical };
   } catch (error) {
     if (error.code !== 'ENOENT') return { ok: false, reason: 'Path cannot be safely resolved.' };
     // A missing file can be authorized, then reported as a tool execution error.
-    // The file tool rechecks the canonical path before reading.
+    // readWorkspaceFile checks again before reading.
   }
   return { ok: true, candidate };
+}
+
+/** Check the path again, then open the resolved path without following a new link. */
+export function readWorkspaceFile(inputPath, workspaceRoot, maxBytes = 64 * 1024) {
+  const check = resolveWorkspaceFile(inputPath, workspaceRoot);
+  if (!check.ok) throw new Error('Filesystem boundary validation failed at execution time.');
+  if (!check.canonical) throw new Error('File not found.');
+  // O_NOFOLLOW refuses a link put in place after the check; O_NONBLOCK keeps a pipe from hanging the open.
+  const fd = openSync(check.canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('Only ordinary files can be read.');
+    if (stat.size > maxBytes) throw new Error(`File is over the ${maxBytes / 1024} KiB demo limit.`);
+    return { canonical: check.canonical, text: readFileSync(fd, 'utf8') };
+  } finally { closeSync(fd); }
 }
 
 export function evaluatePolicy(tool, args, workspaceRoot) {

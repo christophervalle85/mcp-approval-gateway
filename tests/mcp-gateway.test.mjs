@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -265,3 +265,26 @@ test('modern stdio cancellation during cold downstream discovery prevents tool d
   })).p;
   assert.match(read.result?.content?.[0]?.text??'',/MCP integration test/);
 }));
+
+test('the notes server checks files itself, without relying on the gateway',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'bb-notes-'));
+  writeFileSync(join(root,'notes.txt'),'plain note');
+  writeFileSync(join(root,'.env'),'PRIVATE_VALUE');
+  symlinkSync('.env',join(root,'alias.txt'));
+  const child=spawn(process.execPath,[join(project,'examples/mcp-notes-server.mjs')],{
+    env:{...process.env,BLACKBOX_WORKSPACE_ROOT:root},stdio:['pipe','pipe','inherit']
+  });
+  const peer=new McpPeer(child,{timeoutMs:5000});
+  const read=path=>peer.request('tools/call',{name:'read_note',arguments:{path}});
+  try{
+    assert.equal((await read('notes.txt')).content[0].text,'plain note');
+    for(const path of ['.env','alias.txt','missing.txt',undefined]){
+      const reply=await read(path);
+      assert.equal(reply.isError,true,String(path));
+      assert.doesNotMatch(JSON.stringify(reply),/PRIVATE_VALUE/);
+    }
+  }finally{
+    const exited=once(child,'exit');peer.close();await exited;
+    rmSync(root,{recursive:true,force:true});
+  }
+});
