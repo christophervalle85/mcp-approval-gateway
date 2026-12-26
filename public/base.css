@@ -1,0 +1,85 @@
+/* Shared by the dashboard and the case study.
+   Manrope is served locally under the SIL Open Font License. */
+@font-face { font-family: Manrope; font-style: normal; font-weight: 400; font-display: swap; src: url('/manrope-regular.ttf') format('truetype'); }
+@font-face { font-family: Manrope; font-style: normal; font-weight: 700; font-display: swap; src: url('/manrope-bold.ttf') format('truetype'); }
+:root {
+  color-scheme: light;
+  --ink: #18211f; --quiet: #55615d; --line: #dde3e0; --edge: #84918c; --side: #f3f6f4;
+  --go: #1d5a52; --go-dark: #15463f; --tint: #e3eeea;
+  --ok: #17663f; --ok-back: #e2f3e8; --no: #a5281d; --no-back: #fbe9e5;
+  --odd: #744500; --odd-back: #faeccb; --sim: #4f5a5f; --sim-back: #e9edef;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: 400 16px/1.5 Manrope, sans-serif; font-synthesis: none;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-width: 320px; background: #fff; color: var(--ink); -webkit-font-smoothing: antialiased; }
+::selection { background: #c9e2da; }
+h1, h2, h3, h4, h5, p { margin: 0; overflow-wrap: break-word; }
+h1 { font-size: 30px; line-height: 1.2; letter-spacing: -.025em; text-wrap: balance; }
+h2 { font-size: 19px; line-height: 1.35; letter-spacing: -.01em; }
+h3 { font-size: 16px; line-height: 1.4; }
+a { color: var(--go); text-underline-offset: 3px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+/* Headings only receive focus from the page, to set the reading position. */
+h1:focus, h2:focus { outline: none; }
+code { font: 13px var(--mono); color: var(--quiet); overflow-wrap: anywhere; }
+pre { margin: 0; border: 1px solid var(--line); border-radius: 8px; background: #fafbfa; padding: 16px 18px; font: 15px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.skip-link { position: fixed; top: -100px; left: 16px; z-index: 10; padding: 12px 16px; border-radius: 8px; background: var(--ink); color: #fff; }
+.skip-link:focus { top: 16px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.btn { display: inline-block; border: 1.5px solid var(--edge); background: #fff; color: var(--ink); border-radius: 8px; padding: 10px 18px; min-height: 46px; font-weight: 700; text-decoration: none; }
+.btn:hover { border-color: var(--ink); }
+.btn.go { background: var(--go); border-color: var(--go); color: #fff; }
+.btn.go:hover { background: var(--go-dark); }
+.btn:disabled, .btn[aria-disabled=true] { border-color: var(--line); background: var(--side); color: var(--quiet); cursor: default; }
+.link-btn { border: 0; background: none; padding: 4px 0; color: var(--go); font-weight: 700; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+
+/* A result always has a symbol and a word, never colour alone. */
+.st { display: inline-flex; align-items: center; gap: 6px; border-radius: 6px; padding: 3px 9px 3px 7px; font-size: 14px; font-weight: 700; white-space: nowrap; color: var(--sim); background: var(--sim-back); }
+.st svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.st.ok { color: var(--ok); background: var(--ok-back); }
+.st.no { color: var(--no); background: var(--no-back); }
+.st.odd { color: var(--odd); background: var(--odd-back); }
+.st.wait { color: var(--go-dark); background: var(--tint); }
+
+/* Twelve frames in one row: tail 0-3, blink 4, look 5-6, ear 7, wave 8-9, happy 10, ears flat 11. */
+.cat { width: 104px; height: 100px; background: url('/gatekeeper-cat.png') 0 0 / 1200% 100%; image-rendering: pixelated; pointer-events: none; }
+.cat[data-mood=approved] { background-position-x: 90.9091%; }
+.cat[data-mood=alarm] { background-position-x: 100%; }
+.cat-hidden .cat { visibility: hidden; }
+.cat-hidden [data-cat=pause] { display: none; }
+.cat-controls { display: flex; gap: 16px; }
+.cat-controls button { border: 0; background: none; padding: 4px 0; font-size: 13px; color: var(--quiet); text-decoration: underline; text-underline-offset: 3px; }
+.cat-controls button:hover { color: var(--ink); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.cat-paused) .cat[data-mood=waiting] { animation: cat-watch 9s step-end infinite; }
+  html:not(.cat-paused) .cat[data-mood=calm] { animation: cat-rest 12s step-end infinite; }
+  html:not(.cat-paused) .cat[data-mood=approved] { animation: cat-wave 1.6s step-end 1; }
+}
+@media (prefers-reduced-motion: reduce) { [data-cat=pause] { display: none; } }
+@keyframes cat-watch {
+  0%, 26%, 82% { background-position-x: 0; }
+  4%, 22%, 32%, 39%, 67%, 73%, 77%, 87%, 94% { background-position-x: 9.0909%; }
+  8%, 18%, 63% { background-position-x: 18.1818%; }
+  12% { background-position-x: 27.2727%; }
+  37%, 92% { background-position-x: 36.3636%; }
+  45%, 57% { background-position-x: 45.4545%; }
+  50% { background-position-x: 54.5455%; }
+  71%, 75% { background-position-x: 63.6364%; }
+}
+@keyframes cat-rest {
+  0%, 30%, 82% { background-position-x: 0; }
+  6%, 24%, 88% { background-position-x: 9.0909%; }
+  12%, 18% { background-position-x: 18.1818%; }
+  60% { background-position-x: 36.3636%; }
+  62% { background-position-x: 0; }
+}
+@keyframes cat-wave {
+  0%, 36%, 78% { background-position-x: 72.7273%; }
+  18%, 54% { background-position-x: 81.8182%; }
+  92% { background-position-x: 90.9091%; }
+}

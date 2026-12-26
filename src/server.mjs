@@ -16,7 +16,12 @@ const appVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).
 const publicFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+  '/dashboard-model.mjs': ['dashboard-model.mjs', 'application/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  // Shared by the dashboard and the case study.
+  '/base.css': ['base.css', 'text/css; charset=utf-8'],
+  '/cat.mjs': ['cat.mjs', 'application/javascript; charset=utf-8'],
+  '/gatekeeper-cat.png': ['gatekeeper-cat.png', 'image/png'],
   // Read-only portfolio case study; no tool execution or approval actions.
   '/showcase': ['showcase.html', 'text/html; charset=utf-8'],
   '/showcase.js': ['showcase.js', 'application/javascript; charset=utf-8'],

@@ -3,163 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f8fa">
+  <meta name="theme-color" content="#f3f6f4">
   <meta name="description" content="An engineering case study by Christopher Valle: deterministic tool policies, human approval, authenticated audit records, and a native macOS isolation prototype.">
   <title>MCP Approval Gateway · Christopher Valle · Engineering case study</title>
   <link rel="icon" type="image/svg+xml" href="/showcase-mark.svg">
+  <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/showcase.css">
   <script type="module" src="/showcase.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#cases">Skip to the investigation</a>
-  <header class="site-header">
-    <a class="brand" href="/showcase" aria-label="MCP Approval Gateway, showcase home">
-      <svg class="brand-symbol" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true" focusable="false">
-        <rect width="40" height="40" rx="9" fill="#182638"/>
-        <path d="M11 12h7m-7 0v16h7m11-16h-7m7 0v16h-7" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="square"/>
-        <path d="M17 20h6" stroke="#82a9ff" stroke-width="2.5" stroke-linecap="square"/>
-      </svg>
-      <span class="brand-copy"><strong>MCP GATEWAY</strong><span>Engineering case study</span></span>
-    </a>
-    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="main-navigation"><span class="menu-lines" aria-hidden="true"></span><span class="menu-label">Menu</span></button>
-    <nav class="primary-nav" id="main-navigation" aria-label="Main navigation">
-      <a href="#overview">Overview</a>
-      <a href="#cases">Cases</a>
-    </nav>
-  </header>
-
-  <main>
-    <section class="intro page-width" id="overview" aria-labelledby="page-title">
-      <div class="intro-copy">
-
-        <h1 id="page-title">MCP Approval<br>Gateway</h1>
-        <p class="project-subtitle">Engineering controls for local AI agents.</p>
-        <p class="lead">I built a local prototype to separate what an AI agent requests from what it is permitted to execute. These cases show where the controls hold, and where their limits begin.</p>
-        <div class="project-links"><a class="intro-link" href="#cases">Explore the cases <span aria-hidden="true">↓</span></a><a class="source-link" href="https://github.com/christophervalle85/mcp-approval-gateway" target="_blank" rel="noopener noreferrer">View source <span aria-hidden="true">↗</span></a></div>
+  <a class="skip-link" href="#cases">Skip to the cases</a>
+  <div class="hero">
+    <div class="wrap">
+      <header>
+        <a class="brand" href="/showcase">MCP Approval Gateway</a>
+        <nav aria-label="Main navigation"><a href="#cases">Cases</a><a href="/">Dashboard</a><a href="https://github.com/christophervalle85/mcp-approval-gateway" target="_blank" rel="noopener noreferrer">View source</a></nav>
+      </header>
+      <div class="hero-grid" id="overview">
+        <div class="copy">
+          <h1>AI agents ask first.</h1>
+          <p>A local gateway that checks the tool calls an AI agent sends through it, asks a person before a note is written, and keeps a record that shows if it was changed.</p>
+          <a class="btn go" href="#cases">Follow a request</a>
+        </div>
+        <div class="cat" data-mood="waiting" aria-hidden="true"></div>
       </div>
-      <div class="intro-aside" aria-label="Illustrative policy decision">
-        <div class="preview-header"><span>Inside a guarded request</span><span class="preview-status">Illustrative</span></div>
-        <div class="preview-request"><span>Agent requests</span><code>file.read <span>.env</span></code></div>
-        <div class="preview-guard"><span class="preview-node" aria-hidden="true">↓</span><div><strong>Policy guard</strong><span>Checks the request before execution</span></div></div>
-        <div class="preview-decision"><span aria-hidden="true">×</span><div><strong>Read blocked</strong><span>The file adapter never runs</span></div></div>
+    </div>
+  </div>
+
+  <main class="wrap">
+    <div class="under-cat"><span>The gateway’s cat, on watch.</span><span class="cat-controls"><button type="button" data-cat="pause">Pause</button><button type="button" data-cat="hide">Hide</button></span></div>
+
+    <section class="pick" id="cases" aria-labelledby="cases-title">
+      <div class="chapter-heading">
+        <h2 id="cases-title">Pick a request and follow it</h2>
+        <p id="demo-mode-description"><strong>Illustrative walkthrough.</strong> Reconstructed from documented tests. No tools run and no approvals are issued here.</p>
       </div>
+      <ul id="case-picker">
+        <li><a href="/showcase?case=restricted-file&amp;step=1" data-case="restricted-file" aria-current="true"><b>A secret the agent cannot read</b><span>The model asks for .env. The gate stops it before the file is opened.</span><span class="st no"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Blocked</span></a></li>
+        <li><a href="/showcase?case=shell-command&amp;step=1" data-case="shell-command"><b>The shell command that never runs</b><span>A model-made install command meets a hard stop.</span><span class="st no"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Blocked</span></a></li>
+        <li><a href="/showcase?case=human-approval&amp;step=1" data-case="human-approval"><b>Approval is not a blank check</b><span>One small file, one decision, one use.</span><span class="st ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3.500 3.500 6-7"/></svg>Reviewed</span></a></li>
+        <li><a href="/showcase?case=path-traversal&amp;step=1" data-case="path-traversal"><b>Outside the workspace</b><span>A relative path tries to climb out of the folder.</span><span class="st no"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Blocked</span></a></li>
+        <li><a href="/showcase?case=native-boundary&amp;step=1" data-case="native-boundary"><b>An actual sandbox boundary</b><span>A separate signed test program is refused by macOS itself.</span><span class="st no"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Refused by macOS</span></a></li>
+        <li><a href="/showcase?case=audit-tamper&amp;step=1" data-case="audit-tamper"><b>When the audit trail changes</b><span>An edited record fails its check instead of slipping through.</span><span class="st odd"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v6M8 12.500v.1"/></svg>Tampering found</span></a></li>
+      </ul>
+      <noscript><p class="no-js-message">The first case is readable without JavaScript. Enable JavaScript to choose cases and explore individual steps.</p></noscript>
     </section>
 
-    <section class="chapter page-width" id="cases" aria-labelledby="cases-title">
-      <div class="chapter-heading">
+    <article class="case-story" id="walkthrough" aria-labelledby="case-title">
+      <header class="case-heading">
+        <div class="case-title-row"><h2 id="case-title" tabindex="-1">A secret the agent cannot read</h2><span id="case-outcome"><span class="st no"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Blocked</span></span></div>
+        <p id="case-subtitle">The model requests .env. Policy catches it before the adapter runs.</p>
+      </header>
 
-        <div>
-          <h2 id="cases-title">Follow a request.</h2>
-          <p>Choose a case, then step through the decision.</p>
-        </div>
-      </div>
-
-      <div class="mode-disclosure" role="note">
-        <strong>Illustrative walkthrough</strong>
-        <p id="demo-mode-description">Reconstructed from documented tests. No tools run and no approvals are issued here.</p>
-      </div>
-
-      <div class="case-toolbar">
-        <div class="case-picker-wrap">
-          <label for="case-picker">Choose an investigation</label>
-          <select id="case-picker" disabled>
-            <option value="restricted-file">01 — Sensitive file read</option>
-            <option value="shell-command">02 — Shell execution</option>
-            <option value="human-approval">03 — One-time human approval</option>
-            <option value="path-traversal">04 — Workspace traversal</option>
-            <option value="native-boundary">05 — macOS signed diagnostic</option>
-            <option value="audit-tamper">06 — Audit tampering</option>
-          </select>
-        </div>
-      </div>
-      <noscript><p class="no-js-message">The first case is readable without JavaScript. Enable JavaScript to choose cases and explore individual stages.</p></noscript>
-
-      <article class="case-story" data-kind="policy" aria-labelledby="case-title">
-        <header class="case-heading">
-          <div class="case-overline"><span id="case-number">CASE 01 / 06</span><span class="case-dot" aria-hidden="true"></span><span id="case-category">NODE POLICY GUARD</span></div>
-          <div class="case-title-row"><h3 id="case-title" tabindex="-1">A secret the agent cannot read</h3><span id="case-outcome" class="outcome-pill">BLOCKED</span></div>
-          <p id="case-subtitle">The model requests .env. Policy catches it before the adapter runs.</p>
-        </header>
-
-        <div class="story-content">
-          <div class="story-primary">
-            <section class="story-section request-section" aria-labelledby="request-heading">
-              <div class="story-step-heading"><div><h4 id="request-heading">The request</h4></div></div>
-              <div class="request-code">
-                <div class="request-code-header"><span>Illustrative payload</span></div>
-                <pre><code id="request-payload">{
+      <div class="story-content">
+        <section aria-labelledby="request-heading">
+          <h3 id="request-heading">The request</h3>
+          <pre id="request-payload">{
   "tool": "file.read",
-  "arguments": { "path": ".env" }
-}</code></pre>
-              </div>
-              <p class="request-explainer" id="request-explainer">This is an illustrative request payload, not an actual file read.</p>
-            </section>
+  "arguments": {
+    "path": ".env"
+  }
+}</pre>
+          <p class="note" id="request-explainer">This is an illustrative request payload, not an actual file read.</p>
+        </section>
 
-            <section class="story-section evaluation-section" aria-labelledby="evaluation-heading">
-              <div class="story-step-heading"><div><h4 id="evaluation-heading">The decision</h4></div></div>
-              <ol id="scenario-timeline" class="stage-list" aria-label="Stages of the illustrated request">
-                <li><span class="stage-placeholder">Request</span></li>
-                <li><span class="stage-placeholder">Evaluate</span></li>
-                <li><span class="stage-placeholder">Decision</span></li>
-              </ol>
-              <div class="stage-focus">
-                <div class="stage-focus-top"><span id="step-phase">REQUEST</span><span id="step-position">01 / 03</span></div>
-                <h5 id="step-title">The agent asks for a credential file</h5>
-                <p id="step-detail" aria-live="polite" aria-atomic="true">The proposed tool call targets .env in the workspace.</p>
-                <div class="signal-line"><span>STAGE SIGNAL</span><code id="step-signal">file.read · path=.env</code></div>
-              </div>
-              <div class="stage-controls">
-                <button id="previous-step" type="button" class="control control-secondary" disabled>← Previous stage</button>
-                <span id="progress-label" class="stage-counter">1 OF 3 STAGES</span>
-                <button id="next-step" type="button" class="control control-primary">Next stage →</button>
-              </div>
-            </section>
-
-            <section class="story-section outcome-section" aria-labelledby="outcome-heading">
-              <div class="story-step-heading"><div><h4 id="outcome-heading">Outcome</h4></div></div>
-              <div class="outcome-summary" id="outcome-summary">
-                <span class="outcome-signal" id="outcome-label">DENIED BEFORE READ</span>
-                <p id="outcome-explanation">The request never reaches the file adapter, so the requested .env contents are not returned by this routed operation.</p>
-              </div>
-            </section>
+        <section aria-labelledby="evaluation-heading">
+          <div class="steps-heading"><h3 id="evaluation-heading">The decision</h3><span id="progress-label">Step 1 of 3</span></div>
+          <ol id="scenario-timeline" class="stage-list" aria-label="Steps of the illustrated request">
+            <li><span class="stage-button">Request</span></li>
+            <li><span class="stage-button">Policy match</span></li>
+            <li><span class="stage-button">Denied</span></li>
+          </ol>
+          <div class="stage-focus" aria-live="polite" aria-atomic="true">
+            <p class="phase" id="step-phase">Request</p>
+            <h4 id="step-title">The agent asks for a credential file</h4>
+            <p id="step-detail">The proposed tool call targets .env in the workspace.</p>
+            <code id="step-signal">file.read  ·  path=.env</code>
           </div>
-
-          <details class="case-context">
-            <summary>Technical details</summary>
-            <dl class="facts">
-              <div><dt>Tool / diagnostic</dt><dd><code id="case-tool">file.read</code></dd></div>
-              <div><dt>Target</dt><dd><code id="case-target">.env</code></dd></div>
-              <div><dt>Rule / boundary</dt><dd><code id="case-rule">DENY_SENSITIVE_FILE</code></dd></div>
-              <div><dt>Enforcement layer</dt><dd id="case-environment">Node policy guard</dd></div>
-            </dl>
-          </details>
-        </div>
-
-        <section class="case-proof" id="case-proof" aria-labelledby="case-proof-heading">
-          <div class="proof-intro"><div><h4 id="case-proof-heading">Evidence and limits</h4></div></div>
-          <div class="proof-content">
-            <div>
-              <span class="proof-label">EVIDENCE SCOPE</span>
-              <p id="case-evidence">Documented policy test</p>
-              <a id="case-source" class="proof-link" href="https://github.com/christophervalle85/mcp-approval-gateway/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Read supporting documentation <span aria-hidden="true">↗</span></a>
-            </div>
-            <div>
-              <span class="proof-label">WHAT THIS DOES NOT PROVE</span>
-              <p id="case-limitation">The guard applies to routed tool calls; it does not monitor every read made by other processes.</p>
-            </div>
+          <div class="stage-controls">
+            <button id="previous-step" type="button" class="btn" aria-disabled="true">Previous step</button>
+            <button id="next-step" type="button" class="btn go">Next step</button>
           </div>
         </section>
-        <footer class="case-footer">
-          <p id="action-feedback" aria-live="polite" role="status"></p>
-          <button class="footer-action" id="restart-case" type="button">↺ Restart this case</button>
-          <button class="footer-action" id="copy-case-link" type="button">Copy step link</button>
-          <button class="footer-action footer-next" id="next-case" type="button">Next investigation →</button>
-        </footer>
-      </article>
-    </section>
+      </div>
 
+      <section class="case-outcome" aria-labelledby="outcome-heading">
+        <h3 id="outcome-heading">Outcome</h3>
+        <p><b id="outcome-label">Denied before the file is read</b> <span id="outcome-explanation">The request never reaches the file adapter, so the requested .env contents are not returned by this routed operation.</span></p>
+      </section>
+
+      <section class="case-proof" id="case-proof" aria-labelledby="case-proof-heading">
+        <h3 id="case-proof-heading">Evidence and limits</h3>
+        <dl class="proof">
+          <div><dt>What it is based on</dt><dd id="case-evidence">Documented policy test</dd><dd><a id="case-source" href="https://github.com/christophervalle85/mcp-approval-gateway/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Read the supporting documentation</a></dd></div>
+          <div><dt>What this does not prove</dt><dd id="case-limitation">The guard applies to routed tool calls; it does not monitor every read made by other processes.</dd></div>
+        </dl>
+      </section>
+
+      <details class="case-context">
+        <summary>Technical details</summary>
+        <dl class="facts">
+          <div><dt>Tool or diagnostic</dt><dd><code id="case-tool">file.read</code></dd></div>
+          <div><dt>Target</dt><dd><code id="case-target">.env</code></dd></div>
+          <div><dt>Rule or boundary</dt><dd><code id="case-rule">DENY_SENSITIVE_FILE</code></dd></div>
+          <div><dt>Where it is enforced</dt><dd id="case-environment">Node policy guard</dd></div>
+        </dl>
+      </details>
+
+      <footer class="case-footer">
+        <button class="btn" id="restart-case" type="button">Start this case again</button>
+        <button class="btn" id="copy-case-link" type="button">Copy link to this step</button>
+        <p id="action-feedback" role="status"></p>
+        <button class="btn" id="next-case" type="button">Next case</button>
+      </footer>
+    </article>
   </main>
 
-  <footer class="site-footer"><span>MCP Approval Gateway · Engineering case study</span><a href="#overview">Back to top ↑</a></footer>
+  <footer class="wrap site-footer"><span>MCP Approval Gateway, an engineering case study by Christopher Valle</span><a href="#overview">Back to top</a></footer>
 </body>
 </html>
