@@ -18,6 +18,20 @@ import { assertExternalReceipt } from './checkpoints.mjs';
 const MAX_BYTES = 64 * 1024 * 1024;
 const ZERO = '0'.repeat(64);
 const sleep = new Int32Array(new SharedArrayBuffer(4));
+const STUCK_CHECKS = 200;
+const FREE = 'free';
+function tryLock(path) {
+  try { mkdirSync(path, { mode: 0o700 }); return true; }
+  catch (e) { if (e.code !== 'EEXIST') throw e; return false; }
+}
+function unlock(path) {
+  try { rmdirSync(path); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+/** Every turn makes a new lock directory, so this value changes when the lock changes hands. */
+function turnOf(path) {
+  try { const s = lstatSync(path, { bigint: true }); return `${s.ino}:${s.ctimeNs}`; }
+  catch (e) { if (e.code !== 'ENOENT') throw e; return FREE; }
+}
 function assertFile(path) {
   if (existsSync(path)) {
     const s = lstatSync(path);
@@ -73,6 +87,7 @@ export class AuditStore extends EventEmitter {
     this.keyFile = `${filename}.hmac.key`;
     this.anchorFile = `${filename}.anchor.json`;
     this.lock = `${filename}.writer.lock`;
+    this.waiting = `${filename}.writer.next`;
     this.pendingFile = `${filename}.pending.json`;
     this.fault = fault;
     this.externalReceiptFile=externalReceiptFile;
@@ -110,13 +125,36 @@ export class AuditStore extends EventEmitter {
     });
   }
   locked(fn) {
-    let acquired = false;
-    for (let i=0;i<200;i++) {
-      try { mkdirSync(this.lock, {mode:0o700}); acquired=true;break; }
-      catch(e) {if(e.code!=='EEXIST')throw e; Atomics.wait(sleep,0,0,10);}
-    }
-    if (!acquired) throw Error('Audit writer lock unavailable; refusing to proceed. Verify no writers and investigate stale lock.');
+    this.takeTurn();
     try { return fn(); } finally { rmdirSync(this.lock); }
+  }
+  /**
+   * Wait for the writer lock. The waiting marker only decides who goes next: without it, a
+   * writer that has just let go can take the lock again before anyone waiting notices.
+   * Give up only when nothing changes, not when other writers are taking their turns.
+   */
+  takeTurn() {
+    let next = false, unchanged = 0, seen = turnOf(this.lock);
+    try {
+      for (;;) {
+        // Try even when already next: another process may have cleared the marker.
+        next = tryLock(this.waiting) || next;
+        if (next && tryLock(this.lock)) return;
+        if (unchanged === STUCK_CHECKS) {
+          if (seen !== FREE) throw Error('Audit writer lock unavailable; refusing to proceed. Verify no writers and investigate stale lock.');
+          // The lock is free but nobody takes it, so the marker belongs to a crashed or paused process.
+          unlock(this.waiting); unchanged = 0;
+          continue;
+        }
+        Atomics.wait(sleep, 0, 0, 10);
+        const now = turnOf(this.lock);
+        unchanged = now === seen ? unchanged + 1 : 0;
+        seen = now;
+      }
+    } finally {
+      // Never fail here: the lock may already be taken, and it has to be released later.
+      if (next) try { rmdirSync(this.waiting); } catch {}
+    }
   }
   keyUnsafe() {
     const raw = readBounded(this.keyFile).trim();
