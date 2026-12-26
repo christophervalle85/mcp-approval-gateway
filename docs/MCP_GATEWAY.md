@@ -65,7 +65,7 @@ Configure an external MCP host that supports **stdio** with the following concep
 }
 ```
 
-MCP host configuration format and version negotiation differ by application. For an app using an MCP client SDK, connect via `StdioClientTransport` with the legacy handshake. Do not configure the downstream notes server as an MCP host directly: doing so bypasses this gateway.
+MCP host configuration format and version negotiation differ by application. For an app using an MCP client SDK, connect via `StdioClientTransport` with either supported protocol version. Do not configure the downstream notes server as an MCP host directly: doing so bypasses this gateway.
 
 ### Local configuration
 

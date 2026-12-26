@@ -8,7 +8,7 @@
 
 ## Audit logging
 
-Events are written to `data/audit.jsonl`; no file contents or full URL query strings are intentionally logged. Only abbreviated tool names, argument summaries, policy decisions and result summaries are stored. Pattern-based redaction is best-effort; **never run on real secrets or untrusted production inputs**. Storage is local but not encrypted, authenticated or tamper-evident. A malicious host user can edit the log.
+Events are written to `data/audit.jsonl`; no file contents or full URL query strings are intentionally logged. Only abbreviated tool names, argument summaries, policy decisions and result summaries are stored. Pattern-based redaction is best-effort; **never run on real secrets or untrusted production inputs**. Storage is local and not encrypted. Since v0.6, keyed checksums show edits to the log, but a program running under the same user account could read the key.
 
 ## Human approval boundaries (v0.3)
 
@@ -34,7 +34,7 @@ The supported MCP gateway is narrow: it permits two allowlisted tools on a singl
 
 1. Introduce a single enforced tool dispatcher for a supported agent framework, including unique run IDs, schemas, and centrally enforced human approval.
 2. Upgrade the narrow MCP 2025 stdio adapter to the official MCP TypeScript SDK v2 for broad 2026-era negotiation, capability handling, full message semantics, interoperability tests and remote server support; production MCP support is not claimed until then.
-3. Add schema validation, per-tool configurable policies, encrypted/tamper-evident storage, robust identity and authentication, rate limiting, durable ingestion, redaction filters, and observability telemetry.
+3. Add schema validation, per-tool configurable policies, encrypted storage, robust identity and authentication, rate limiting, durable ingestion, redaction filters, and observability telemetry.
 4. Add a process sandbox for commands and network restrictions at OS/proxy level, not just application policy.
 
 ## Model-driven integration (v0.2+)
