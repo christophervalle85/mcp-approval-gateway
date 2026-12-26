@@ -30,7 +30,10 @@ test('local API serves stats and enforces same-origin POST', async () => {
     assert.ok(events.every(e => e.decision === 'block'));
     const page = await fetch(endpoint + '/');
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Agent Black Box/);
+    const html = await page.text();
+    assert.match(html, /Agent Black Box/);
+    const [, shown] = html.match(/LOCAL MODE\s+·\s+v([\d.]+)/);
+    assert.ok(packageVersion.startsWith(`${shown}.`), `the sidebar shows v${shown}, the package is ${packageVersion}`);
   } finally {
     await new Promise(resolve => server.close(resolve));
     rmSync(root, { recursive: true, force: true });

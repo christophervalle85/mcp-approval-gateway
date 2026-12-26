@@ -43,7 +43,7 @@ try{
   if(!read.isError && deny.isError){
     if(process.argv.includes('--approval')){
       const name='mcp-smoke-'+Date.now()+'.txt';
-      console.log(`Approval test: request new file ${name}; approve or deny it in http://localhost:4317`);
+      console.log(`Approval test: request new file ${name}; approve or deny it in http://localhost:${process.env.MCP_CONTROLLER_PORT ?? 4317}`);
       const result=await request('tools/call',{name:'write_note',arguments:{path:name,content:'Created by a real external MCP client, after one-time approval.'}});
       console.log('Approval result:',result.isError?'denied or failed':'approved and completed');
     }else console.log('PASS: real downstream MCP read and policy denial.');

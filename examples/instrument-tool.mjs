@@ -11,7 +11,7 @@ const store = new AuditStore(resolve('data/audit.jsonl'));
 const adapters = createDemoAdapters(workspaceRoot);
 const runId = randomUUID();
 
-// Substitute your real agent's tool dispatcher here. Keep guardToolCall in the
+// Substitute your real agent's tool dispatcher here. Keep guardedToolCall in the
 // *only* code path able to invoke the adapter (no direct bypasses).
 async function callAgentTool(tool, args) {
   return guardedToolCall({

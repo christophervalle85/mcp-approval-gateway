@@ -21,7 +21,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LEGACY = '2025-11-25';
 const MODERN = '2026-07-28';
 const SUPPORTED = Object.freeze([MODERN, LEGACY]);
-const IDENTITY = Object.freeze({ name: 'agent-black-box-gateway', version: '0.6.0' });
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const IDENTITY = Object.freeze({ name: 'agent-black-box-gateway', version });
 const ALLOWED = Object.freeze({ read_note: 'file.read', write_note: 'file.write' });
 const schema = { type: 'object', additionalProperties: false };
 const EXPOSED_TOOLS = Object.freeze([
@@ -42,8 +43,9 @@ function validArgs(name,args) {
 }
 
 // In-process experimentalLaunch is ONLY for the isolated macOS acceptance
-// harness. No CLI environment variable can enable it; required mode still
-// refuses macOS execution. Remove before production distribution.
+// harness. No CLI environment variable can enable it, and required mode never
+// uses it: there macOS starts only the verified signed worker. Remove before
+// production distribution.
 export async function startGateway({ input=process.stdin, output=process.stdout, env=process.env, onReady, experimentalLaunch }={}) {
   const workspaceRoot = realpathSync(resolve(env.MCP_WORKSPACE_ROOT ?? join(root,'demo-workspace')));
   const auditFile = resolve(env.MCP_AUDIT_FILE ?? join(root,'data','audit.jsonl'));
