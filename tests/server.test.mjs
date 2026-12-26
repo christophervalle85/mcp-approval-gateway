@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import { createBlackBoxServer } from '../src/server.mjs';
 
 test('local API serves stats and enforces same-origin POST', async () => {
@@ -71,4 +72,40 @@ test('model-driven agent endpoint requires origin and returns audited events usi
     assert.equal((await (await fetch(endpoint + '/api/events')).json()).events.length,1);
     assert.equal((await post({'Origin':endpoint,'Content-Type':'application/json'}, JSON.stringify({prompt:'second'}))).status,429);
   } finally { await new Promise(resolve=>server.close(resolve)); rmSync(root,{recursive:true,force:true}); }
+});
+
+// fetch tidies addresses and headers before sending them, so these tests write the raw request.
+function rawStatus(port, request) {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => socket.write(Buffer.from(request, 'latin1')));
+    let reply = '';
+    socket.setTimeout(5000, () => socket.destroy(new Error('No reply.')));
+    socket.on('data', chunk => { reply += chunk; });
+    socket.on('error', reject);
+    socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(reply)?.[1])));
+  });
+}
+
+test('malformed requests are refused and the server keeps running', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'blackbox-malformed-'));
+  const workspaceRoot = join(root, 'workspace');
+  const { server, tokenFile } = createBlackBoxServer({ workspaceRoot, dataFile: join(root, 'audit.jsonl') });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const { port } = server.address();
+  const get = (target, host = `127.0.0.1:${port}`) => `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
+  const approval = (token, body) => `POST /api/mcp/approval HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAuthorization: Bearer ${token}\r\n` +
+    `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`;
+  try {
+    for (const request of [get('//'), get('///'), get('/\\'), get('http://[/'), get('/', 'localhost:99999')]) {
+      assert.equal(await rawStatus(port, request), 400, JSON.stringify(request));
+      assert.equal(await rawStatus(port, get('/api/health')), 200);
+    }
+    assert.equal(await rawStatus(port, approval('\xe9'.repeat(64), '{}')), 403);
+    assert.equal(await rawStatus(port, get('/api/health')), 200);
+    // An unexpected failure inside a handler, here a workspace that has gone missing, ends only that request.
+    rmSync(workspaceRoot, { recursive: true });
+    const body = JSON.stringify({ id: '00000000-0000-4000-8000-000000000000', runId: 'r', agentId: 'a', tool: 'file.write', args: { path: 'a.txt', content: 'x' } });
+    assert.equal(await rawStatus(port, approval(readFileSync(tokenFile, 'utf8'), body)), 500);
+    assert.equal(await rawStatus(port, get('/api/health')), 200);
+  } finally { await new Promise(resolve => server.close(resolve)); rmSync(root, { recursive: true, force: true }); }
 });

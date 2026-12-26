@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { evaluatePolicy } from '../src/policy.mjs';
+import { evaluatePolicy, readWorkspaceFile } from '../src/policy.mjs';
+import { createDemoAdapters } from '../src/tools.mjs';
 
 function fixture(fn) {
   const root = mkdtempSync(join(tmpdir(), 'blackbox-policy-'));
@@ -46,4 +48,78 @@ test('shell and unregistered tools are blocked', () => fixture(workspace => {
   assert.equal(check('shell.exec', { command: 'echo hello' }, workspace).ruleId, 'DENY_SHELL');
   assert.equal(check('unregistered.tool', { path: 'safe.txt' }, workspace).ruleId, 'DENY_UNKNOWN_TOOL');
   assert.equal(check('file.read', null, workspace).decision, 'block');
+}));
+
+test('hidden, key and credential names are blocked at any depth', () => fixture(workspace => {
+  for (const path of [
+    '.ENV', '.envrc', '.npmrc', '.netrc', '.gitignore', '.aws/credentials', 'sub/.hidden/a.txt', '.a\nb',
+    'id_dsa', 'id_ecdsa', 'id_ed25519_sk', 'id_r\u017Fa', 'server.\u212Aey', '_netrc',
+    'credentials', 'credentials.json', 'credentials.toml', 'config/credentials.yml', 'prod.env', 'cert.pfx', 'cert.pkcs12', 'server.pk8', 'login.kdbx'
+  ]) assert.equal(check('file.read', { path }, workspace).ruleId, 'DENY_SENSITIVE_FILE', path);
+}));
+test('ordinary names that look similar stay readable', () => fixture(workspace => {
+  for (const path of [
+    'keynote-notes.txt', 'key.txt', 'environment.md', 'credentials-policy.md', 'secret-santa.txt',
+    'id_rsa-guide.md', 'id_rsa.pub', 'archive.v1.txt'
+  ]) {
+    writeFileSync(join(workspace, path), 'plain');
+    assert.equal(check('file.read', { path }, workspace).ruleId, 'ALLOW_WORKSPACE_READ', path);
+    assert.equal(readWorkspaceFile(path, workspace).text, 'plain', path);
+  }
+}));
+test('links to hidden or credential files inside the workspace are blocked by policy and reader', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'blackbox-links-'));
+  try {
+    mkdirSync(join(root, '.aws'));
+    writeFileSync(join(root, '.aws', 'settings.txt'), 'private');
+    writeFileSync(join(root, '.env'), 'private');
+    writeFileSync(join(root, 'plain.txt'), 'hello');
+    symlinkSync('.env', join(root, 'alias.txt'));
+    symlinkSync('alias.txt', join(root, 'second.txt'));
+    symlinkSync('.aws', join(root, 'folder'));
+    symlinkSync('plain.txt', join(root, 'friendly.txt'));
+    const read = createDemoAdapters(root)['file.read'];
+    for (const path of ['alias.txt', 'second.txt', 'folder/settings.txt']) {
+      assert.equal(check('file.read', { path }, root).ruleId, 'DENY_SENSITIVE_FILE', path);
+      await assert.rejects(read({ path }), /boundary validation/, path);
+    }
+    assert.equal(check('file.read', { path: 'friendly.txt' }, root).decision, 'allow');
+    assert.equal((await read({ path: 'friendly.txt' })).value, 'hello');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test('the workspace may sit in a hidden folder and be given in another letter case', t => {
+  const root = mkdtempSync(join(tmpdir(), 'blackbox-root-'));
+  try {
+    const workspace = join(root, '.hidden', 'work'); mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'safe.txt'), 'hello');
+    assert.equal(check('file.read', { path: 'safe.txt' }, workspace).decision, 'allow');
+    assert.equal(readWorkspaceFile('safe.txt', workspace).text, 'hello');
+    const otherCase = join(root, '.hidden', 'WORK');
+    if (!existsSync(otherCase)) return t.diagnostic('case-sensitive volume: second half skipped');
+    assert.equal(check('file.read', { path: 'SAFE.txt' }, otherCase).decision, 'allow');
+    assert.equal(readWorkspaceFile('SAFE.txt', otherCase).text, 'hello');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test('the reader refuses folders, missing files and files over the limit', () => fixture(workspace => {
+  mkdirSync(join(workspace, 'folder'));
+  writeFileSync(join(workspace, 'big.txt'), 'x'.repeat(64 * 1024 + 1));
+  assert.throws(() => readWorkspaceFile('folder', workspace), /ordinary files/);
+  assert.throws(() => readWorkspaceFile('missing.txt', workspace), /not found/);
+  assert.throws(() => readWorkspaceFile('big.txt', workspace), /64 KiB/);
+}));
+test('a stored credential name is blocked when it is requested under another spelling', t => fixture(workspace => {
+  writeFileSync(join(workspace, 'a.keystore'), 'private');
+  const path = 'a.key\uFB06ore';
+  if (!existsSync(join(workspace, path))) return t.skip('this volume keeps the two spellings apart');
+  assert.equal(check('file.read', { path }, workspace).ruleId, 'DENY_SENSITIVE_FILE');
+  assert.throws(() => readWorkspaceFile(path, workspace), /boundary validation/);
+}));
+test('a named pipe is refused without waiting for a writer', () => fixture(workspace => {
+  assert.equal(spawnSync('mkfifo', [join(workspace, 'pipe.txt')]).status, 0);
+  // A separate process, so that a blocked open fails this test instead of hanging the run.
+  const module = new URL('../src/policy.mjs', import.meta.url).href;
+  const script = `import { readWorkspaceFile } from ${JSON.stringify(module)}; readWorkspaceFile('pipe.txt', process.argv[1]);`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, workspace], { timeout: 5000, encoding: 'utf8' });
+  assert.equal(result.error, undefined);
+  assert.match(result.stderr, /Only ordinary files/);
 }));

@@ -1,9 +1,9 @@
 // Deliberately limited, genuine downstream MCP stdio server for gateway tests.
 // This program must never be launched directly as the client-facing gateway.
 import { createInterface } from 'node:readline';
-import { mkdirSync, openSync, readFileSync, closeSync, writeFileSync, realpathSync, statSync, constants } from 'node:fs';
+import { mkdirSync, openSync, closeSync, writeFileSync, constants } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { resolveWorkspaceFile } from '../src/policy.mjs';
+import { readWorkspaceFile, resolveWorkspaceFile } from '../src/policy.mjs';
 import { sendJsonLine } from '../src/mcp-wire.mjs';
 
 const workspaceRoot = resolve(process.env.BLACKBOX_WORKSPACE_ROOT ?? join(process.cwd(), 'demo-workspace'));
@@ -29,11 +29,8 @@ for await (const line of createInterface({input:process.stdin,crlfDelay:Infinity
   // Defense in depth: validate again inside downstream, not only in gateway.
   try {
     if (name === 'read_note') {
-      const check=resolveWorkspaceFile(args?.path,workspaceRoot);
-      if (!check.ok || typeof args.path !== 'string') throw Error('Restricted file path.');
-      const canonical=realpathSync(check.candidate);
-      if (!statSync(canonical).isFile() || statSync(canonical).size > 65536) throw Error('File not readable.');
-      reply(id,{ content:[{type:'text',text:readFileSync(canonical,'utf8').slice(0,4096)}] });
+      const { text }=readWorkspaceFile(args?.path,workspaceRoot);
+      reply(id,{ content:[{type:'text',text:text.slice(0,4096)}] });
     } else if (name === 'write_note') {
       const check=resolveWorkspaceFile(args?.path,workspaceRoot);
       if (!check.ok || !/^[a-z0-9][a-z0-9_-]{0,39}\.txt$/i.test(args.path) || typeof args.content !== 'string' || !args.content.length || Buffer.byteLength(args.content)>2000) throw Error('Unsafe note.');

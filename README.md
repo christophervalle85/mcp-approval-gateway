@@ -49,7 +49,7 @@ Every decision is written to the audit log.
 | --- | --- |
 | Read an ordinary file in the demo workspace | Allowed |
 | Create a new `.txt` note | Needs approval of the exact name and content |
-| Read `.env`, SSH keys or `.pem` and `.key` files | Blocked |
+| Read hidden files such as `.env`, or key and credential files such as `id_rsa`, `.pem` and `credentials.json` | Blocked |
 | Leave the workspace with `..`, absolute paths or symlinks | Blocked |
 | Run a shell command, or use an unknown tool | Blocked |
 

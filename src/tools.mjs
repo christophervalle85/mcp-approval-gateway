@@ -1,20 +1,12 @@
-import { readFileSync, realpathSync, statSync, openSync, writeFileSync, closeSync, constants } from 'node:fs';
+import { openSync, writeFileSync, closeSync, constants } from 'node:fs';
 import { basename } from 'node:path';
-import { resolveWorkspaceFile } from './policy.mjs';
+import { readWorkspaceFile, resolveWorkspaceFile } from './policy.mjs';
 
 export function createDemoAdapters(workspaceRoot) {
   return {
     'file.read': async args => {
-      const check = resolveWorkspaceFile(args.path, workspaceRoot);
-      if (!check.ok) throw new Error('Filesystem boundary validation failed at execution time.');
-      // Defend against a symlink swapped into place between authorization and execution.
-      const target = realpathSync(check.candidate);
-      const renewed = resolveWorkspaceFile(args.path, workspaceRoot);
-      if (!renewed.ok || realpathSync(renewed.candidate) !== target) throw new Error('Target changed before execution.');
-      if (!statSync(target).isFile()) throw new Error('Only ordinary files can be read.');
-      if (statSync(target).size > 64 * 1024) throw new Error('File is over the 64 KiB demo limit.');
-      const data = readFileSync(target, 'utf8');
-      return { value: data, summary: `Read ${Buffer.byteLength(data)} bytes from ${basename(target)}`, simulated: false };
+      const { canonical, text } = readWorkspaceFile(args.path, workspaceRoot);
+      return { value: text, summary: `Read ${Buffer.byteLength(text)} bytes from ${basename(canonical)}`, simulated: false };
     },
     'file.write': async args => {
       // Re-evaluate at execution time and never overwrite an existing note.
