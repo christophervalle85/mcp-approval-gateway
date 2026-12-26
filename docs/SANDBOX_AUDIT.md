@@ -25,7 +25,7 @@ MCP_SANDBOX=required npm run mcp:smoke
 MCP_SANDBOX=required npm run mcp:modern
 ```
 
-Both commands must pass on a **Linux host configured to permit user and network namespaces**. GitHub-hosted Ubuntu CI can deny Bubblewrap network-namespace setup (`Failed RTM_NEWADDR: Operation not permitted`); CI documents that host limitation and verifies fail-closed behavior rather than presenting it as a successful sandbox run. Full isolated execution remains an additional acceptance test on a compatible Linux machine. In particular, merely seeing `bwrap --version` succeed does **not** prove user namespaces can be created. An actual MCP call must succeed. If it fails, do **not** silently switch to `off` for untrusted servers; investigate OS namespace policy first.
+Both commands must pass on a **Linux host configured to permit user and network namespaces**. GitHub-hosted Ubuntu CI can deny Bubblewrap network-namespace setup (`Failed RTM_NEWADDR: Operation not permitted`); CI documents that host limitation and verifies fail-closed behavior rather than presenting it as a successful sandbox run. Full isolated execution needs a compatible Linux machine. I have run it on an Ubuntu VM, and [the recorded results](#recorded-linux-runs) are below. In particular, merely seeing `bwrap --version` succeed does **not** prove user namespaces can be created. An actual MCP call must succeed. If it fails, do **not** silently switch to `off` for untrusted servers; investigate OS namespace policy first.
 
 ### macOS users
 
@@ -87,3 +87,36 @@ fails or the profile is in complain mode, **do not call this host hardened**.
 
 This diagnostic checks specific boundaries, not complete isolation,
 syscall filtering, kernel vulnerability resistance, or production readiness.
+
+### Recorded Linux runs
+
+I ran these on an Ubuntu 24.04 ARM64 virtual machine in VMware, on the Mac I develop on. Each sandboxed run used the dedicated Bubblewrap program and its own AppArmor profile, as described above.
+
+**December 25, 2026 (v0.8 development version).** Ubuntu 24.04.4, kernel 6.8.0-138, Bubblewrap 0.9.0 and Node 22.23.3. Ubuntu's own restriction on unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`) was on.
+
+| Check | Result |
+| --- | --- |
+| `npm run mcp:isolation` | 7 of 7 passed |
+| `npm run mcp:smoke` (2025-11-25 protocol) | Passed |
+| `npm run mcp:modern` (2026-07-28 protocol) | Passed |
+| Starting the gateway with the ordinary `/usr/bin/bwrap`, which has no profile | Refused to start, as intended (`Failed RTM_NEWADDR: Operation not permitted`) |
+| `npm test`, the regular suite without the sandbox setting | 259 of 259 passed, none skipped |
+
+The isolation check and both protocol tests ran with `MCP_SANDBOX=required` and the dedicated Bubblewrap program. The refusal check was `npm run mcp:smoke` with the same setting but without `MCP_BWRAP_PATH`.
+
+The isolation check starts a small test program the same way the gateway starts its sandboxed server. Its seven checks showed that:
+
+- AppArmor was enforcing its rules on the program (`bwrap//&unpriv_bwrap (enforce)`)
+- it had its own view of mounted files (a mount namespace)
+- it had its own network setup (a network namespace)
+- it could not open a file that exists only on the host, meaning the machine outside the sandbox (`ENOENT`, "no such file")
+- it could write to the workspace folder
+- it could not connect to an outside internet address (`ENETUNREACH`, "network unreachable")
+- the host could see the file it wrote to the workspace
+
+**October 13, 2026 (earlier versions).**
+
+- v0.6: 7 of 7 isolation checks and both gateway smoke tests passed.
+- v0.7: 7 of 7 isolation checks passed.
+
+**Limits.** This is one virtual machine on my own Mac. The AppArmor profile is custom and is not part of a default install, so other Linux machines may behave differently. The checks cover the boundaries listed above, not complete isolation.
