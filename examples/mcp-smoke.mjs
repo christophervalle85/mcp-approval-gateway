@@ -31,7 +31,7 @@ function request(method,params={}){
 }
 function notify(method){sendJsonLine(processGateway.stdin,{jsonrpc:'2.0',method});}
 try{
-  const init=await request('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'blackbox-smoke-client',version:'0.4.0'}});
+  const init=await request('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'mcp-approval-gateway-smoke-client',version:'0.4.0'}});
   console.log(`Connected via MCP ${init.protocolVersion}: ${init.serverInfo.name}`);
   notify('notifications/initialized');
   const list=await request('tools/list');

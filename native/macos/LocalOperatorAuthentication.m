@@ -1,5 +1,5 @@
 /*
- * Agent Black Box v0.8 — disposable macOS LocalAuthentication diagnostic.
+ * MCP Approval Gateway v0.8 — disposable macOS LocalAuthentication diagnostic.
  *
  * This standalone helper is NOT an operator approval authority, not called
  * by the HTTP server / MCP gateway, and never accesses any user documents.
@@ -55,8 +55,8 @@ int main(int argc,const char *argv[]) {
             fail("BBX_LOCAL_AUTH_AVAILABLE",0);
 
         NSString *reason=touchIDOnly?
-            @"Agent Black Box Touch ID only: synthetic authentication; no files changed.":
-            @"Agent Black Box synthetic bbx-test-auth.txt review; no file will be changed.";
+            @"MCP Approval Gateway Touch ID only: synthetic authentication; no files changed.":
+            @"MCP Approval Gateway synthetic bbx-test-auth.txt review; no file will be changed.";
         dispatch_semaphore_t completed=dispatch_semaphore_create(0);
         __block BOOL succeeded=NO;
         __block NSInteger errorCode=0;

@@ -1,5 +1,5 @@
 /**
- * Agent Black Box: dual-era, allowlisted MCP stdio gateway.
+ * MCP Approval Gateway: dual-era, allowlisted MCP stdio gateway.
  * 2025-11-25: legacy initialize / initialized handshake.
  * 2026-07-28: per-request metadata and server/discover, no handshake.
  *
@@ -22,7 +22,7 @@ const LEGACY = '2025-11-25';
 const MODERN = '2026-07-28';
 const SUPPORTED = Object.freeze([MODERN, LEGACY]);
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const IDENTITY = Object.freeze({ name: 'agent-black-box-gateway', version });
+const IDENTITY = Object.freeze({ name: 'mcp-approval-gateway', version });
 const ALLOWED = Object.freeze({ read_note: 'file.read', write_note: 'file.write' });
 const schema = { type: 'object', additionalProperties: false };
 const EXPOSED_TOOLS = Object.freeze([

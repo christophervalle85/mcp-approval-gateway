@@ -50,7 +50,7 @@ async function main(){
     const other=join(temp,'bbx-test-other.txt');
     if(mode==='reject-other')
       writeFileSync(other,'BBX synthetic picker fixture',{mode:0o600,flag:'wx'});
-    const executable=join(temp,'BlackBoxSyntheticOpenPanel');
+    const executable=join(temp,'ApprovalGatewayFilePanelTest');
     command('/usr/bin/xcrun',[
       'clang','-fobjc-arc','-std=c11','-Wall','-Wextra',
       '-O2','-o',executable,nativeSource,

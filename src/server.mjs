@@ -362,6 +362,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const { server } = createBlackBoxServer();
   const port = Number(process.env.PORT ?? '4317');
   server.listen(port, '127.0.0.1', () => {
-    console.log(`\n  AGENT BLACK BOX  v${appVersion}\n  Dashboard: http://localhost:${port}\n  Listening locally only. Ctrl+C to stop.\n`);
+    console.log(`\n  MCP APPROVAL GATEWAY  v${appVersion}\n  Dashboard: http://localhost:${port}\n  Listening locally only. Ctrl+C to stop.\n`);
   });
 }

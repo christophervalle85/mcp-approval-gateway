@@ -113,7 +113,7 @@ async function dispatch(message) {
       return reject(id,-32602,'Native test downstream supports one legacy initialization.');
     initialized=true;
     return send(id,{protocolVersion:EXAMPLE_ERA,capabilities:{tools:{}},
-      serverInfo:{name:'agent-black-box-native-test-downstream',version:'0.8.0-dev.0'}});
+      serverInfo:{name:'mcp-approval-gateway-native-test-downstream',version:'0.8.0-dev.0'}});
   }
   if(!initialized)return reject(id,-32002,'Downstream not initialized.');
   if(method==='tools/list')return send(id,{tools:names});

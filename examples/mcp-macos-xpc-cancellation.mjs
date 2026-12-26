@@ -211,7 +211,7 @@ async function main(){
     if(listed.result?.tools?.map(x=>x.name).join(',')!=='read_note,write_note')
       throw Error('Gateway advertised an unexpected native tool interface.');
     if(modernMode&&(listed.result.resultType!=='complete'||
-       listed.result._meta?.['io.modelcontextprotocol/serverInfo']?.name!=='agent-black-box-gateway'))
+       listed.result._meta?.['io.modelcontextprotocol/serverInfo']?.name!=='mcp-approval-gateway'))
       throw Error('Modern list response omitted MCP server attribution.');
     console.log('PASS: '+(modernMode?'Modern':'Legacy')+' MCP gateway discovers only allowlisted native note tools.');
 

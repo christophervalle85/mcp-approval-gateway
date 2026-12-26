@@ -10,7 +10,7 @@ I implement a **real MCP stdio gateway** (`src/mcp-gateway.mjs`) launched by an 
 MCP host/client
     | stdio: legacy initialize OR modern metadata/discover, tools/list, tools/call
     v
-Agent Black Box gateway (child process)
+MCP Approval Gateway (child process)
     | deny unknown tool/method; validate schema; apply existing policies
     |  read_note: ALLOW / DENY
     |  write_note: REVIEW / DENY -> localhost approval controller, 90-second expiry
@@ -57,9 +57,9 @@ Configure an external MCP host that supports **stdio** with the following concep
 ```json
 {
   "mcpServers": {
-    "agent-black-box": {
+    "mcp-approval-gateway": {
       "command": "node",
-      "args": ["/absolute/path/to/agent-black-box/src/mcp-gateway.mjs"]
+      "args": ["/absolute/path/to/mcp-approval-gateway/src/mcp-gateway.mjs"]
     }
   }
 }

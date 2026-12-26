@@ -22,7 +22,7 @@ for await (const line of createInterface({input:process.stdin,crlfDelay:Infinity
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') continue;
   if (!Object.hasOwn(msg,'id')) continue;
   const { id, method } = msg;
-  if (method === 'initialize') { reply(id,{ protocolVersion:'2025-11-25', capabilities:{tools:{}}, serverInfo:{name:'blackbox-demo-mcp',version:'0.4.0'} }); continue; }
+  if (method === 'initialize') { reply(id,{ protocolVersion:'2025-11-25', capabilities:{tools:{}}, serverInfo:{name:'mcp-approval-gateway-demo-notes',version:'0.4.0'} }); continue; }
   if (method === 'tools/list') { reply(id,{ tools }); continue; }
   if (method !== 'tools/call') { error(id,-32601,'Unsupported method.'); continue; }
   const {name,arguments:args} = msg.params ?? {};

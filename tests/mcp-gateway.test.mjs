@@ -184,7 +184,7 @@ test('modern stdio: server/discover, per-request metadata and complete tool resu
   assert.deepEqual(discover.result.supportedVersions,['2026-07-28']);
   assert.equal(discover.result.resultType,'complete');
   const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
-  assert.deepEqual(discover.result._meta['io.modelcontextprotocol/serverInfo'],{name:'agent-black-box-gateway',version});
+  assert.deepEqual(discover.result._meta['io.modelcontextprotocol/serverInfo'],{name:'mcp-approval-gateway',version});
   const list=await client.request('tools/list',modern()).p;
   assert.equal(list.result.resultType,'complete');
   assert.equal(list.result.ttlMs,0);

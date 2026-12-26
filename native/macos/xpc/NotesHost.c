@@ -15,7 +15,7 @@
 
 static xpc_connection_t connection;
 static char filename[80];
-static const char *testContent="Agent Black Box native XPC note test.";
+static const char *testContent="MCP Approval Gateway native XPC note test.";
 static bool wrote=false,readMatched=false,invalidRejected=false,cleaned=false;
 static int64_t workerPID=0;
 

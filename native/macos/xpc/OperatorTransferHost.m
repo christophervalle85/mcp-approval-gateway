@@ -69,7 +69,7 @@ static bool deviceOwnerConsent(NSString *operation,const char *name,
     if(![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
                             error:&available])return false;
     NSString *why=[NSString stringWithFormat:
-        @"Agent Black Box test %@: %s, %zu bytes, SHA256 %.12s. No other files.",
+        @"MCP Approval Gateway test %@: %s, %zu bytes, SHA256 %.12s. No other files.",
         operation,name,length,digest];
     dispatch_semaphore_t done=dispatch_semaphore_create(0);
     __block BOOL approved=NO;

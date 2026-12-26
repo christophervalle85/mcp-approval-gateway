@@ -1,6 +1,6 @@
 # Security model and limitations
 
-**Current scope (v0.8):** I maintain Agent Black Box as a local educational security-engineering prototype, **not** a hardened, independently audited product. My original Node policy and MCP demo remain routing-dependent; the separately installed macOS App Sandbox XPC worker is a narrower OS enforcement boundary for fixed synthetic note operations only. See [the native acceptance record](v0.8-final-native-acceptance.md).
+**Current scope (v0.8):** I maintain MCP Approval Gateway as a local educational security-engineering prototype, **not** a hardened, independently audited product. My original Node policy and MCP demo remain routing-dependent; the separately installed macOS App Sandbox XPC worker is a narrower OS enforcement boundary for fixed synthetic note operations only. See [the native acceptance record](v0.8-final-native-acceptance.md).
 
 ## Enforcement boundary
 

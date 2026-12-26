@@ -1,5 +1,5 @@
 /*
- * Agent Black Box v0.8 Phase 5 — synthetic Touch ID review identity fixture.
+ * MCP Approval Gateway v0.8 Phase 5 — synthetic Touch ID review identity fixture.
  * NO filesystem access, no controller or MCP access, and no transport token.
  * The caller must bind these six fixed metadata fields to an audited,
  * unexpired, one-time in-process review BEFORE dispatching this helper.
@@ -70,7 +70,7 @@ int main(int argc,const char *argv[]){
         NSString *operation=[NSString stringWithUTF8String:argv[2]];
         NSString *name=[NSString stringWithUTF8String:argv[3]];
         NSString *reason=[NSString stringWithFormat:
-            @"Agent Black Box synthetic %@ %@ (%s bytes, SHA256 %.10s). No files change.",
+            @"MCP Approval Gateway synthetic %@ %@ (%s bytes, SHA256 %.10s). No files change.",
             operation,name,argv[4],argv[5]];
         dispatch_semaphore_t semaphore=dispatch_semaphore_create(0);
         __block BOOL succeeded=NO;

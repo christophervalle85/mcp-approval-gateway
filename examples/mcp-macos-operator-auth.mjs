@@ -54,7 +54,7 @@ async function main(){
     throw Error('Expected probe, approve, cancel, touchid-probe, touchid-approve or touchid-cancel.');
   const temp=mkdtempSync(join(tmpdir(),'bb-local-auth-'));
   try{
-    const executable=join(temp,'BlackBoxLocalAuthFixture');
+    const executable=join(temp,'ApprovalGatewayAuthTest');
     const compile=run('/usr/bin/xcrun',[
       'clang','-fobjc-arc','-std=c11','-Wall','-Wextra',
       '-O2','-o',executable,source,

@@ -125,7 +125,7 @@ static bool approveExactlyReviewedSyntheticTransaction(
         return false;
     }
     NSString *reason=[NSString stringWithFormat:
-        @"Agent Black Box TEST controller: approve import of "
+        @"MCP Approval Gateway TEST controller: approve import of "
          @"bbx-test-reviewed.txt (%llu bytes), SHA-256 %.16s..., "
          @"transaction %.12s... Only synthetic data.",
         (unsigned long long)review->byteLength,

@@ -72,7 +72,7 @@ int main(int argc,const char *argv[]){
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSOpenPanel *panel=[NSOpenPanel openPanel];
-        panel.title=@"Agent Black Box — synthetic file-selection test";
+        panel.title=@"MCP Approval Gateway — synthetic file-selection test";
         panel.message=rejectOther ?
             @"NEGATIVE TEST: select ONLY bbx-test-other.txt. This file MUST be rejected; do not select personal files." :
             @"Select ONLY bbx-test-panel.txt (or Cancel). No document will be read.";

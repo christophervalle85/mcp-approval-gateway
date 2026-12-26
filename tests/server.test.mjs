@@ -31,7 +31,8 @@ test('local API serves stats and enforces same-origin POST', async () => {
     const page = await fetch(endpoint + '/');
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /Agent Black Box/);
+    assert.match(html, /MCP Approval Gateway evaluates each before execution/);
+    assert.doesNotMatch(html, /Black Box/i);
     const [, shown] = html.match(/LOCAL MODE\s+·\s+v([\d.]+)/);
     assert.ok(packageVersion.startsWith(`${shown}.`), `the sidebar shows v${shown}, the package is ${packageVersion}`);
   } finally {

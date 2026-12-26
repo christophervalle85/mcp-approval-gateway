@@ -34,7 +34,7 @@ async function main(){
   const temp=mkdtempSync(join(tmpdir(),'bb-transfer-touchid-'));
   let gate;
   try{
-    const exe=join(temp,'BlackBoxSyntheticTransferTouchId');
+    const exe=join(temp,'ApprovalGatewayTouchIDTest');
     command('/usr/bin/xcrun',[
       'clang','-fobjc-arc','-fblocks','-std=c11',
       '-Wall','-Wextra','-O2','-o',exe,nativeSource,

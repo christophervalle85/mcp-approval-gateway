@@ -61,7 +61,7 @@ async function main(){
     const staged=Buffer.from(BASE);
     if(mode==='altered')staged[0]^=1; // deterministic same-length content change
     writeFileSync(file,staged,{mode:0o600,flag:'wx'});
-    const executable=join(temp,'BlackBoxSelectedFileSnapshot');
+    const executable=join(temp,'ApprovalGatewaySnapshotTest');
     cmd('/usr/bin/xcrun',[
       'clang','-fobjc-arc','-std=c11','-Wall','-Wextra',
       '-Werror=implicit-function-declaration','-O2',

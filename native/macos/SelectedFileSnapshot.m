@@ -60,7 +60,7 @@ int main(int argc,const char **argv){
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         NSOpenPanel *panel=[NSOpenPanel openPanel];
-        panel.title=@"Agent Black Box — synthetic native byte snapshot";
+        panel.title=@"MCP Approval Gateway — synthetic native byte snapshot";
         panel.message=@"Select ONLY bbx-test-snapshot.txt. The test reads just this generated file.";
         panel.prompt=@"Select Synthetic File";
         panel.canChooseFiles=YES;

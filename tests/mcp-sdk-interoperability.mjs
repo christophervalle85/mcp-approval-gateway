@@ -16,7 +16,7 @@ async function withClient(options, fn) {
   const home=mkdtempSync(join(tmpdir(),'agent-black-box-sdk-'));
   const workspace=join(home,'workspace');mkdirSync(workspace);
   writeFileSync(join(workspace,'notes.txt'),'Official SDK integration content');
-  const client=new Client({name:'abb-official-sdk-interoperability',version:'0.5.0'},options);
+  const client=new Client({name:'mcp-approval-gateway-sdk-interoperability',version:'0.5.0'},options);
   const transport=new StdioClientTransport({
     command:process.execPath,args:[gateway],
     env:{...process.env,MCP_WORKSPACE_ROOT:workspace,MCP_AUDIT_FILE:join(home,'audit.jsonl'),MCP_TOKEN_FILE:join(home,'missing-controller-token'),MCP_CONTROLLER_PORT:'1'}

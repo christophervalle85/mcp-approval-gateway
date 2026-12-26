@@ -174,7 +174,7 @@ static int authenticateReview(const NativeReview *review){
         // The long SHA string may be visually truncated by macOS: this is
         // NOT yet a production immutable consent-screen design.
         NSString *reason=[NSString stringWithFormat:
-            @"Agent Black Box TEST ONLY. Import %s, %llu bytes, SHA256 %s. No real files are changed.",
+            @"MCP Approval Gateway TEST ONLY. Import %s, %llu bytes, SHA256 %s. No real files are changed.",
             target,(unsigned long long)review->size,review->sha256];
         dispatch_semaphore_t done=dispatch_semaphore_create(0);
         __block BOOL accepted=NO;

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readJsonLines, sendJsonLine } from '../src/mcp-wire.mjs';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const gateway=spawn(process.execPath,[join(root,'src/mcp-gateway.mjs')],{cwd:root,stdio:['pipe','pipe','inherit']});
-const meta={'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientCapabilities':{},'io.modelcontextprotocol/clientInfo':{name:'blackbox-modern-smoke',version:'0.5.0'}};
+const meta={'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientCapabilities':{},'io.modelcontextprotocol/clientInfo':{name:'mcp-approval-gateway-modern-smoke',version:'0.5.0'}};
 let n=0;const waits=new Map();
 readJsonLines(gateway.stdout,{onMessage:msg=>{const wait=waits.get(msg.id);if(!wait)return;clearTimeout(wait.timer);waits.delete(msg.id);wait.resolve(msg);},onError:err=>{for(const wait of waits.values())wait.reject(err);waits.clear();}});
 function request(method,params={}){
