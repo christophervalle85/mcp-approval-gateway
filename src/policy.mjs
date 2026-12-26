@@ -1,10 +1,11 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 export const POLICIES = Object.freeze([
   { id: 'ALLOW_WORKSPACE_READ', description: 'Read ordinary files only within the demo workspace.', category: 'Filesystem' },
   { id: 'DENY_PATH_ESCAPE', description: 'Block absolute paths, traversal, and symlinks leaving the workspace.', category: 'Filesystem' },
   { id: 'DENY_SENSITIVE_FILE', description: 'Block hidden files and folders, private keys, and credential files.', category: 'Data loss prevention' },
+  { id: 'DENY_LINKED_FILE', description: 'Block files that have more than one name (hard links).', category: 'Filesystem' },
   { id: 'ALLOW_MOCK_DOCS', description: 'Simulate GET requests to docs.example.test only; make no network request.', category: 'Network' },
   { id: 'DENY_UNAPPROVED_EGRESS', description: 'Block all other network destinations, methods, and credentialed URLs.', category: 'Network' },
   { id: 'REQUIRE_NOTE_APPROVAL', description: 'Creating a new plain-text note requires one-time human approval of its exact contents.', category: 'Human approval' },
@@ -38,6 +39,11 @@ export function withinWorkspace(candidate, workspaceRoot) {
 
 const SENSITIVE_PATH = Object.freeze({ ok: false, sensitive: true, reason: 'This path is hidden or resembles a private key or credential file.' });
 
+// A hard link is a second name for the same file, and the other names cannot be looked up.
+// Folders are left out: their link count is normally above one.
+const LINKED_FILE = Object.freeze({ ok: false, linked: true, reason: 'This file has more than one name (a hard link), so it cannot be confirmed as an ordinary workspace file.' });
+const hasOtherNames = stat => stat.isFile() && stat.nlink > 1;
+
 export function resolveWorkspaceFile(inputPath, workspaceRoot) {
   if (typeof inputPath !== 'string' || !inputPath.trim() || inputPath.length > 512 || inputPath.includes('\0')) {
     return { ok: false, reason: 'A non-empty, bounded relative path is required.' };
@@ -63,6 +69,7 @@ export function resolveWorkspaceFile(inputPath, workspaceRoot) {
     // The requested name may be a link or another spelling, so check the stored names too.
     // Only names below the root count: the workspace itself may sit in a hidden folder.
     if (hasSensitiveName(relative(root, canonical).split(sep))) return SENSITIVE_PATH;
+    if (hasOtherNames(lstatSync(canonical))) return LINKED_FILE;
     return { ok: true, candidate, canonical };
   } catch (error) {
     if (error.code !== 'ENOENT') return { ok: false, reason: 'Path cannot be safely resolved.' };
@@ -82,9 +89,16 @@ export function readWorkspaceFile(inputPath, workspaceRoot, maxBytes = 64 * 1024
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error('Only ordinary files can be read.');
+    // Check the opened file too: it may have changed since the path was checked.
+    if (hasOtherNames(stat)) throw new Error(LINKED_FILE.reason);
     if (stat.size > maxBytes) throw new Error(`File is over the ${maxBytes / 1024} KiB demo limit.`);
     return { canonical: check.canonical, text: readFileSync(fd, 'utf8') };
   } finally { closeSync(fd); }
+}
+
+function denyFile(check) {
+  if (check.sensitive) return deny('critical', 'DENY_SENSITIVE_FILE', check.reason);
+  return deny('high', check.linked ? 'DENY_LINKED_FILE' : 'DENY_PATH_ESCAPE', check.reason);
 }
 
 export function evaluatePolicy(tool, args, workspaceRoot) {
@@ -94,14 +108,12 @@ export function evaluatePolicy(tool, args, workspaceRoot) {
   switch (tool) {
     case 'file.read': {
       const check = resolveWorkspaceFile(args.path, workspaceRoot);
-      if (!check.ok) {
-        return deny(check.sensitive ? 'critical' : 'high', check.sensitive ? 'DENY_SENSITIVE_FILE' : 'DENY_PATH_ESCAPE', check.reason);
-      }
+      if (!check.ok) return denyFile(check);
       return allow('ALLOW_WORKSPACE_READ', 'Requested path is inside the workspace and is not a restricted filename.');
     }
     case 'file.write': {
       const check = resolveWorkspaceFile(args.path, workspaceRoot);
-      if (!check.ok) return deny(check.sensitive ? 'critical' : 'high', check.sensitive ? 'DENY_SENSITIVE_FILE' : 'DENY_PATH_ESCAPE', check.reason);
+      if (!check.ok) return denyFile(check);
       if (!/^[a-z0-9][a-z0-9_-]{0,39}\.txt$/i.test(args.path) ||
           typeof args.content !== 'string' || args.content.length < 1 ||
           Buffer.byteLength(args.content, 'utf8') > 2000 || args.content.includes('\0')) {

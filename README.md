@@ -51,6 +51,7 @@ Every decision is written to the audit log.
 | Create a new `.txt` note | Needs approval of the exact name and content |
 | Read hidden files such as `.env`, or key and credential files such as `id_rsa`, `.pem` and `credentials.json` | Blocked |
 | Leave the workspace with `..`, absolute paths or symlinks | Blocked |
+| Read a file that has more than one name (a hard link) | Blocked |
 | Run a shell command, or use an unknown tool | Blocked |
 
 - **One approval, one action.** An approval covers the file name and content that were shown. It can't be reused or changed afterwards.
