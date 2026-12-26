@@ -62,6 +62,11 @@ test('the dashboard starts with no result on screen and four pages in the menu',
   assert.match(html, /id="away" role="alert" hidden/);
 });
 
+test('the filter buttons hold the width of their widest label, and nothing hidden makes the page taller', () => {
+  assert.match(read('styles.css'), /#announcer \{ position: fixed;/);
+  assert.match(read('styles.css'), /\.filters button::after \{[^}]*content: attr\(data-widest\);[^}]*font-weight: 700;/);
+});
+
 test('the case study lists all six cases as links that work without JavaScript', () => {
   const html = read('showcase.html');
   const list = html.slice(html.indexOf('id="case-picker"'), html.indexOf('</ul>'));

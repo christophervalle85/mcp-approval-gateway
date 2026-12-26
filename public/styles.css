@@ -1,6 +1,8 @@
 /* Dashboard. Colours, type, buttons, results and the cat are in base.css. */
 /* The page keeps its own place when content above changes, in every browser. */
 html { overflow-anchor: none; }
+/* Left in the page it would make it one pixel too tall, and the menu would shift. */
+#announcer { position: fixed; top: 0; }
 svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
@@ -79,7 +81,9 @@ tbody tr:hover { background: #fafbfa; }
 .seal svg { color: var(--ok); margin-top: 2px; }
 .seal b { color: var(--ink); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 10px; }
-.filters button { min-height: 42px; padding: 7px 13px; border: 1.5px solid var(--edge); border-radius: 8px; background: #fff; }
+.filters button { min-height: 42px; padding: 7px 13px; border: 1.5px solid var(--edge); border-radius: 8px; background: #fff; font-variant-numeric: tabular-nums; }
+/* Holds the width of the label at its widest. */
+.filters button::after { content: attr(data-widest); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 700; }
 .filters button:hover { border-color: var(--ink); }
 .filters [aria-pressed=true] { border-color: var(--go); background: var(--tint); font-weight: 700; }
 .list-options { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 20px; min-height: 34px; margin-bottom: 12px; }

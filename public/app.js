@@ -179,6 +179,7 @@ function changeScreen() {
   if (now === 'failed') {
     Object.assign(state, { items: [], rows: [], recent: [], cards: [], last: null, detail: null });
     place = null;
+    activityPage.style.minHeight = '';
     const incident = incidentFor(code);
     text($('failed-title'), incident.title);
     text($('failed-text'), incident.text);
@@ -278,13 +279,18 @@ async function decide(id, decision) {
 
 /* Drawing */
 
-/** What is being read: the focused or selected part, then the one under the pointer, then the middle of the window. */
+/**
+ * What is being read: the focused or selected part, then the one under the pointer, then the middle of the window.
+ * The choices on Activity count only while all of them are in view. Past that, the list is being read.
+ */
 function readingPoint() {
+  const allChoices = $('filters').getBoundingClientRect().top >= 0 && document.querySelector('.list-options').getBoundingClientRect().bottom <= innerHeight;
   const inside = (top, bottom) => node => {
     const box = node.getBoundingClientRect();
+    if (!allChoices && node.matches('.filters, .list-options')) return false;
     return shown(node) && box.bottom > top && box.top < bottom;
   };
-  const parts = all('main .sec, main .req, main .facts, main pre, main .act, main tbody tr, main .group li, main .try, main .scope').reverse();
+  const parts = all('main .filters, main .list-options, main .sec, main .req, main .facts, main pre, main .act, main tbody tr, main .group li, main .try, main .scope').reverse();
   const visible = parts.filter(inside(0, innerHeight)), selection = getSelection();
   const used = visible.find(node => node.contains(document.activeElement)) ??
     (selection.isCollapsed ? null : visible.find(node => node.contains(selection.focusNode)));
@@ -299,9 +305,8 @@ const placeOf = ({ root, deny, approve }) => [root, deny, approve].flatMap(node 
   return shown(node) ? [top, left] : [Infinity, Infinity];
 });
 /** Change the page without moving what is being read, and note which cards or buttons moved anyway. */
-function keepPlace(draw) {
+function keepPlace(draw, anchor = readingPoint()) {
   const places = new Map([...cardViews.values()].map(view => [view, placeOf(view)]));
-  const anchor = readingPoint();
   const top = anchor?.getBoundingClientRect().top;
   draw();
   if (anchor?.isConnected && shown(anchor)) {
@@ -314,7 +319,7 @@ function keepPlace(draw) {
   }
   renderJump();
 }
-function render() {
+function render(anchor) {
   keepPlace(() => {
     if (state.screen === 'ok') {
       dropOldCards();
@@ -330,7 +335,7 @@ function render() {
       $('failed-paused').hidden = !note;
     }
     renderFrame();
-  });
+  }, anchor);
 }
 
 /** The menu, the page title and the cat. */
@@ -542,6 +547,7 @@ function dropOldCards() {
   $('older-results').hidden = false;
 }
 
+const activityPage = $('filters').closest('[data-view]');
 const lists = [
   { table: $('recent'), empty: $('recent-empty'), views: new Map() },
   { table: $('activity-table'), empty: $('activity-empty'), views: new Map() }
@@ -575,13 +581,15 @@ function renderLists(catchUp = false) {
   $('recent-waiting').hidden = !any || state.recent.length > 0;
 
   const listed = state.onlyApprovals ? state.rows.filter(neededApproval) : state.rows;
-  const filters = filtersFor(listed, waiting, state.filter);
-  for (const { key, label, count, shown } of filters) {
+  // Each button is as wide as its largest count in bold, and the checkbox hides none, so a choice moves no button.
+  const largest = filtersFor(state.rows, waiting, state.filter);
+  filtersFor(listed, waiting, state.filter).forEach(({ key, label, count }, i) => {
     const control = filterButtons.get(key);
-    control.hidden = !shown;
+    control.hidden = !largest[i].shown;
     text(control, `${label} ${count}`);
+    control.setAttribute('data-widest', `${label} ${largest[i].count}`);
     control.setAttribute('aria-pressed', String(key === state.filter));
-  }
+  });
   const matching = listed.filter(item => state.filter === 'all' || statusOf(item, waiting).key === state.filter);
   drawRows(activity, matching, waiting);
   activity.empty.hidden = matching.length > 0;
@@ -637,14 +645,25 @@ function drawRows(list, items, waiting) {
   list.table.hidden = !items.length;
 }
 
+/**
+ * Change what Activity lists and leave the choices where they are in the window. A shorter list keeps
+ * just enough room below it for the page to stay scrolled this far, until the page is left. The room
+ * follows the height of the window, so making it smaller and larger again keeps the place too.
+ */
+function choose(change) {
+  const { top, bottom, height } = activityPage.getBoundingClientRect(), below = document.documentElement.scrollHeight - scrollY - bottom;
+  activityPage.style.minHeight = `calc(100vh - ${Math.floor(Math.max(innerHeight - height, top + below))}px)`;
+  Object.assign(state, change);
+  render($('filters'));
+}
 const filterButtons = new Map(filtersFor([]).map(({ key }) => {
   const control = button('', '');
-  control.addEventListener('click', () => { state.filter = key; render(); });
+  control.addEventListener('click', () => choose({ filter: key }));
   $('filters').append(control);
   return [key, control];
 }));
 
-$('only-approvals').addEventListener('change', event => { state.onlyApprovals = event.target.checked; render(); });
+$('only-approvals').addEventListener('change', event => choose({ onlyApprovals: event.target.checked }));
 
 /* Details of one request */
 
@@ -848,6 +867,7 @@ addEventListener('hashchange', () => {
   if (state.view === 'requests') clearCards(() => true);
   state.view = next;
   place = null;
+  activityPage.style.minHeight = '';
   if (next === 'rules' && !rulesShown) loadRules();
   showView();
   render();

@@ -345,6 +345,78 @@ test('new rows are held back while the list is in use, then shown and focused on
   }
 });
 
+test('choosing what Activity lists leaves the choices where they are', async t => {
+  const blocked = Array.from({ length: 12 }, (_, i) => record(`b${i}`, { decision: 'block', ruleId: 'DENY_SHELL' }));
+  // The first row goes when Blocked is chosen, and the one in the middle of the window stays.
+  const gateway = fakeGateway({ items: [record('fine'), ...blocked] });
+  const page = await open(t, gateway, { hash: '#activity', height: 600, ends: true });
+  const filters = page.$('#filters'), box = page.$('#only-approvals'), section = filters.closest('[data-view]');
+  const pick = label => page.click(filters.querySelectorAll('button').find(node => node.textContent.startsWith(label)));
+  const tick = checked => { box.checked = checked; box.dispatch('change'); };
+  const rows = () => page.shown('#activity-table tbody tr').length;
+  page.scrollTo(page.scrollY + filters.getBoundingClientRect().top - 20);
+  const at = page.scrollY;
+  for (const [choose, listed] of [
+    [() => tick(true), 0], [() => tick(false), 13], [() => pick('Blocked'), 12], [() => pick('All'), 13], [() => pick('Failed'), 0], [() => pick('Allowed'), 1], [() => pick('Blocked'), 12],
+    [() => tick(true), 0], [() => pick('All'), 0], [() => tick(false), 13]
+  ]) {
+    await choose();
+    assert.equal(rows(), listed);
+    assert.equal(filters.getBoundingClientRect().top, 20, `${choose}`);
+    assert.equal(page.scrollY, at, `${choose}`);
+  }
+  // New requests arriving under the pointer don't move them either.
+  page.hovered = filters;
+  gateway.items = [record('new'), ...gateway.items];
+  await page.advance(4000);
+  assert.equal(rows(), 14);
+  assert.equal(filters.getBoundingClientRect().top, 20);
+  // Scrolled on past any of them, the row in the middle is being read, even with the last choice still focused.
+  page.hovered = null;
+  for (const [i, last] of [filters.querySelector('button'), box].entries()) {
+    page.scrollTo(at + 40);
+    assert.ok(box.getBoundingClientRect().top > 0);
+    last.focus();
+    const read = page.$$('#activity-table tbody tr').find(row => row.getBoundingClientRect().bottom > 300), { top } = read.getBoundingClientRect();
+    gateway.items = [record(`newer${i}`), ...gateway.items];
+    await page.advance(4000);
+    assert.equal(rows(), 15 + i);
+    assert.equal(read.getBoundingClientRect().top, top);
+  }
+  page.scrollTo(at);
+  // Only the room in use is kept, it follows the height of the window, and none is left once the page is left.
+  await pick('Failed');
+  assert.equal(page.document.documentElement.scrollHeight, at + page.height);
+  for (const height of [400, 600]) {
+    globalThis.innerHeight = page.height = height;
+    page.resize();
+    assert.equal(page.document.documentElement.scrollHeight, at + height);
+    assert.equal(filters.getBoundingClientRect().top, 20);
+  }
+  page.go('#rules');
+  assert.equal(page.scrollY, 0);
+  page.go('#activity');
+  assert.equal(page.scrollY, 0);
+  assert.equal(section.style.minHeight, '');
+  await pick('Failed');
+  assert.notEqual(section.style.minHeight, '');
+  gateway.check = failed('AUDIT_INTEGRITY_FAILURE');
+  await page.advance(4000);
+  assert.equal(section.style.minHeight, '');
+});
+
+test('the Activity choices keep their width, and the checkbox hides none', async t => {
+  const items = [record('left', { outcome: 'pending' }), record('asked', { decision: 'block', ruleId: 'APPROVAL_DENIED', events: [{ decision: 'review' }] }), record('fine')];
+  const page = await open(t, fakeGateway({ items }), { hash: '#activity' }), box = page.$('#only-approvals');
+  const buttons = () => page.shown('#filters button').map(node => node.getAttribute('data-widest'));
+  const before = buttons();
+  assert.deepEqual(before.at(-1), 'No result 1');
+  box.checked = true;
+  box.dispatch('change');
+  assert.equal(page.shown('#filters button').at(-1).textContent, 'No result 0');
+  assert.deepEqual(buttons(), before);
+});
+
 test('a page left open keeps the newest finished cards and the way to a waiting one', async t => {
   const gateway = fakeGateway(), page = await open(t, gateway, { height: 100 });
   page.go('#rules');

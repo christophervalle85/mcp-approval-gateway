@@ -11,6 +11,8 @@ const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf
 const LINE = 10, VOID = new Set(['meta', 'link', 'input', 'path', 'br']);
 const camel = name => name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase());
 const dashed = name => name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+const size = nodes => nodes.reduce((sum, node) => sum + node.lines() * LINE, 0);
+const lengthOf = shown => size(shown) + shown.reduce((sum, node) => sum + node.room, 0);
 let page;
 
 class Text {
@@ -81,10 +83,17 @@ class Element {
     if (!this.visible) return { top: 0, bottom: 0, left: 0, height: 0 };
     if (this.tag === 'nav' && page.menu) return { top: page.height - page.menu, bottom: page.height, left: 0, height: page.menu };
     const shown = page.document.documentElement.descendants().filter(node => node.visible);
-    const size = nodes => nodes.reduce((sum, node) => sum + node.lines() * LINE, 0);
-    const top = size(shown.slice(0, shown.indexOf(this))) - page.scrollY, height = size(shown.filter(node => this.contains(node)));
+    // As in a browser, measuring a page that got shorter first scrolls it back to its new end.
+    if (page.ends) page.scrollY = Math.min(page.scrollY, Math.max(0, lengthOf(shown) - page.height));
+    const top = size(shown.slice(0, shown.indexOf(this))) - page.scrollY, height = size(shown.filter(node => this.contains(node))) + this.room;
     return { top, bottom: top + height, left: 0, height };
   }
+  /** Empty space held at the end by a minimum height. Only the last thing on the page may hold any. */
+  get room() {
+    const less = page.ends && /^calc\(100vh - (-?\d+)px\)$/.exec(this.style.minHeight)?.[1], held = less ? page.height - less : 0;
+    return held && this.visible ? Math.max(0, held - size([this, ...this.descendants()].filter(node => node.visible))) : 0;
+  }
+  get scrollHeight() { return lengthOf(this.descendants().filter(node => node.visible)); }
   get offsetHeight() { return this.getBoundingClientRect().height; }
   scrollIntoView() { page.scrollTo(page.scrollY + this.getBoundingClientRect().top); }
 
@@ -144,14 +153,15 @@ let opened = 0;
  * Open the dashboard. gateway(path, body) returns { status, body }, or throws for a broken
  * connection, or returns 'hang' to never answer. body may be a string that isn't JSON.
  * menu is the height of a menu fixed to the bottom of the window, as on phones.
+ * ends makes the page end after its last element, so it can only scroll that far.
  * A test that expects an error in the console sets page.expected to a pattern for each.
  */
-export async function openPage(t, gateway, { hash = '', height = 100000, menu = 0, start = Date.parse('2026-12-26T10:00:00.000Z') } = {}) {
+export async function openPage(t, gateway, { hash = '', height = 100000, menu = 0, ends = false, start = Date.parse('2026-12-26T10:00:00.000Z') } = {}) {
   const timers = new Map(), saved = [], windowListeners = {};
   let timerId = 0;
   const later = (task, ms = 0, every) => { timers.set(++timerId, { task, at: page.now + ms, every }); return timerId; };
   page = {
-    now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu,
+    now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu, ends,
     time: () => start + page.now,
     scrollTo(y) { page.scrollY = Math.max(0, y); },
     /** Move the clock, running each timer in its turn. */
