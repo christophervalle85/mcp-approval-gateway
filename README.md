@@ -14,7 +14,7 @@ cd mcp-approval-gateway
 npm start
 ```
 
-Open http://localhost:4317 and choose **Run demo agent**. It sends a set of safe and unsafe requests, and the activity log shows which were allowed, which were blocked, and the rule behind each decision.
+Open http://localhost:4317, go to **Try it** and choose **Run the demo**. It sends a set of safe and unsafe requests, and **Activity** shows which were allowed, which were blocked, and the rule behind each decision.
 
 To see an approval, keep the server running and use a second terminal:
 
@@ -22,7 +22,7 @@ To see an approval, keep the server running and use a second terminal:
 npm run mcp:approval
 ```
 
-A request to create a note appears under **Approvals**. The file is written only if you approve it within 90 seconds.
+A request to create a note appears under **Requests**. The file is written only if you approve it within 90 seconds.
 
 The [case study](http://localhost:4317/showcase) walks through six example decisions step by step while the server is running.
 
@@ -68,7 +68,7 @@ ollama pull qwen3:4b-instruct
 npm start
 ```
 
-Open **AI agent**, pick a preset and run it. Results vary by model. The automated tests use a simulated model.
+Open **Try it**, pick an example and choose **Send to the agent**. Results vary by model. The automated tests use a simulated model.
 
 ## Extra isolation
 

@@ -1,7 +1,10 @@
 import { SCENARIOS, findScenario } from './showcase-scenarios.mjs';
+import { startCat } from './cat.mjs';
+import { startCount } from './menu.mjs';
 
-// Read-only public storytelling. No backend requests, approvals, audit writes or
-// native probes. All observable values originate in documented scenario fixtures.
+// Read-only public storytelling. The walkthrough makes no backend requests, approvals,
+// audit writes or native probes; only the menu asks how many requests are waiting.
+// All observable values originate in documented scenario fixtures.
 const $ = id => document.getElementById(id);
 const create = (tag, className, label) => {
   const element = document.createElement(tag);
@@ -20,27 +23,27 @@ const limitations = Object.freeze({
 });
 const outcomes = Object.freeze({
   'restricted-file': {
-    title: 'DENIED BEFORE FILE READ',
+    title: 'Denied before the file is read',
     explanation: 'The selected request matches the sensitive-file rule. The guarded adapter is never dispatched, so this routed call does not return the .env contents.'
   },
   'shell-command': {
-    title: 'NO SHELL EXECUTION',
+    title: 'No shell runs',
     explanation: 'The proposed shell command is rejected by the routed policy boundary. No shell adapter is dispatched for this request.'
   },
   'human-approval': {
-    title: 'REVIEWED, NOT UNRESTRICTED',
+    title: 'Reviewed, not unrestricted',
     explanation: 'This storyboard follows one eligible note-creation request through one-use operator approval. The guarded adapter then attempts exclusive creation; approval does not guarantee that the write succeeds.'
   },
   'path-traversal': {
-    title: 'ESCAPE DENIED',
+    title: 'Escape denied',
     explanation: 'The relative path is rejected by the configured workspace boundary. The read adapter is not given an authorized path outside the demo workspace.'
   },
   'native-boundary': {
-    title: 'OS DENIAL IN A SEPARATE DIAGNOSTIC',
+    title: 'Refused by macOS in a separate diagnostic',
     explanation: 'A separately signed worker-source diagnostic was denied access to a host-private file and loopback listener, while its own sandbox-managed scratch storage remained usable.'
   },
   'audit-tamper': {
-    title: 'AUTHENTICITY CHECK FAILED',
+    title: 'Authenticity check failed',
     explanation: 'A deliberately changed fixture fails HMAC-linked audit verification. The documented local guard then refuses protected execution while integrity is compromised.'
   }
 });
@@ -97,6 +100,9 @@ function updateHistory(push) {
 }
 function feedback(message = '') { $('action-feedback').textContent = message; }
 
+const caseLinks = [...document.querySelectorAll('#case-picker a')];
+const sentence = label => label[0].toUpperCase() + label.slice(1).toLowerCase();
+
 function buildStageButtons() {
   const list = $('scenario-timeline');
   list.replaceChildren();
@@ -104,11 +110,8 @@ function buildStageButtons() {
     const item = create('li');
     const button = create('button', 'stage-button');
     button.type = 'button';
-    button.setAttribute('aria-label', 'Inspect stage ' + (position + 1) + ': ' + step.title);
-    button.append(
-      create('span', '', String(position + 1).padStart(2, '0')),
-      create('strong', '', stageLabels[current.id][position])
-    );
+    button.setAttribute('aria-label', stageLabels[current.id][position] + ': ' + step.title);
+    button.textContent = stageLabels[current.id][position];
     button.addEventListener('click', () => selectStep(position));
     item.append(button);
     list.append(item);
@@ -119,12 +122,13 @@ function buildStageButtons() {
 function render() {
   const step = current.steps[index];
   const outcome = outcomes[current.id];
-  $('case-picker').value = current.id;
-  $('case-number').textContent = 'CASE ' + current.number + ' / ' + String(SCENARIOS.length).padStart(2, '0');
-  $('case-category').textContent = current.environment.toUpperCase();
+  for (const link of caseLinks) {
+    if (link.dataset.case === current.id) link.setAttribute('aria-current', 'true');
+    else link.removeAttribute('aria-current');
+  }
   $('case-title').textContent = current.title;
   $('case-subtitle').textContent = current.subtitle;
-  $('case-outcome').textContent = current.outcome;
+  $('case-outcome').replaceChildren(caseLinks[SCENARIOS.indexOf(current)].querySelector('.st').cloneNode(true));
   $('request-payload').textContent = requestText(current);
   $('request-explainer').textContent = requestNotes[current.id];
   $('case-tool').textContent = current.tool;
@@ -136,24 +140,22 @@ function render() {
   $('case-evidence').textContent = current.evidence;
   $('case-limitation').textContent = limitations[current.id];
   $('case-source').href = current.source;
-  $('step-phase').textContent = step.phase;
-  $('step-position').textContent = String(index + 1).padStart(2, '0') + ' / ' + String(current.steps.length).padStart(2, '0');
+  $('step-phase').textContent = sentence(step.phase);
   $('step-title').textContent = step.title;
   $('step-detail').textContent = step.detail;
   $('step-signal').textContent = step.signal;
-  $('progress-label').textContent = String(index + 1) + ' OF ' + String(current.steps.length) + ' STAGES';
-  document.querySelector('.case-story').dataset.kind = current.kind;
+  $('progress-label').textContent = 'Step ' + (index + 1) + ' of ' + current.steps.length;
 
   stageButtons.forEach((button, position) => {
     if (position === index) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
-    button.dataset.complete = String(position < index);
   });
-  $('previous-step').disabled = index === 0;
-  $('next-step').disabled = index === current.steps.length - 1;
+  // Not the disabled attribute: that would drop keyboard focus at the first and last step.
+  $('previous-step').setAttribute('aria-disabled', String(index === 0));
+  $('next-step').setAttribute('aria-disabled', String(index === current.steps.length - 1));
   $('next-case').textContent = (SCENARIOS.indexOf(current) === SCENARIOS.length - 1)
-    ? 'Return to first case →'
-    : 'Next investigation →';
+    ? 'Back to the first case'
+    : 'Next case';
 }
 
 function chooseCase(id, push = true) {
@@ -175,9 +177,16 @@ function selectStep(n) {
   feedback();
 }
 
-$('case-picker').disabled = false;
-$('case-picker').addEventListener('change', value => {
-  chooseCase(value.target.value);
+function showWalkthrough() {
+  $('case-title').focus({ preventScroll: true });
+  $('walkthrough').scrollIntoView({ block: 'start' });
+}
+for (const link of caseLinks) link.addEventListener('click', event => {
+  // Leave new tabs and windows to the browser.
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  chooseCase(link.dataset.case);
+  showWalkthrough();
 });
 $('previous-step').addEventListener('click', () => selectStep(index - 1));
 $('next-step').addEventListener('click', () => selectStep(index + 1));
@@ -185,18 +194,18 @@ $('restart-case').addEventListener('click', () => selectStep(0));
 $('next-case').addEventListener('click', () => {
   const scenario = SCENARIOS[(SCENARIOS.indexOf(current) + 1) % SCENARIOS.length];
   chooseCase(scenario.id);
-  $('case-title').focus({ preventScroll: true });
-  document.querySelector('.case-heading').scrollIntoView({ block: 'start', behavior: 'instant' });
+  showWalkthrough();
 });
 $('copy-case-link').addEventListener('click', async () => {
   const url = new URL(window.location.href);
   url.searchParams.set('case', current.id);
   url.searchParams.set('step', String(index + 1));
+  url.hash = '';
   try {
     await navigator.clipboard.writeText(url.toString());
-    feedback('Link copied for this case and stage.');
+    feedback('Link copied for this case and step.');
   } catch {
-    feedback('Copy unavailable. This case and stage are represented in your browser address.');
+    feedback('Copy unavailable. The address of this page already points to this case and step.');
   }
 });
 window.addEventListener('popstate', () => {
@@ -210,44 +219,9 @@ window.addEventListener('popstate', () => {
 });
 buildStageButtons();
 render();
+startCat();
+startCount();
 
-
-// Navigation remains native links. On small screens, close the panel before
-// following an anchor so it cannot cover the destination or retain hidden focus.
-const menuToggle = document.querySelector('.menu-toggle');
-const header = document.querySelector('.site-header');
-function closeMenu() {
-  menuToggle.setAttribute('aria-expanded', 'false');
-  header.classList.remove('menu-open');
-}
-menuToggle.addEventListener('click', () => {
-  const open = menuToggle.getAttribute('aria-expanded') !== 'true';
-  menuToggle.setAttribute('aria-expanded', String(open));
-  header.classList.toggle('menu-open', open);
-});
-document.querySelectorAll('.primary-nav a').forEach(link => {
-  link.addEventListener('click', () => closeMenu());
-});
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && menuToggle.getAttribute('aria-expanded') === 'true') {
-    closeMenu();
-    menuToggle.focus();
-  }
-});
-const compactNavigation = window.matchMedia('(max-width: 860px)');
-compactNavigation.addEventListener('change', closeMenu);
-
-if ('IntersectionObserver' in window) {
-  const links = [...document.querySelectorAll('.primary-nav a')];
-  const chapters = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      links.forEach(link => {
-        if (link.hash === '#' + entry.target.id) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
-      });
-    });
-  }, { rootMargin: '-15% 0px -55% 0px' });
-  document.querySelectorAll('.intro[id], .chapter[id]').forEach(chapter => chapters.observe(chapter));
-
-}
+// A shared link opens at its case. Reload and Back keep the reader's own place.
+if (new URLSearchParams(window.location.search).has('case') &&
+    performance.getEntriesByType('navigation')[0]?.type === 'navigate') $('walkthrough').scrollIntoView({ block: 'start' });

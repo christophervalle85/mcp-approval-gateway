@@ -48,7 +48,7 @@ npm run mcp:modern   # terminal 2: 2026-07-28 modern client, read and denial
 npm run mcp:approval # terminal 2: also requests note creation; approve/deny in dashboard
 ```
 
-Open http://localhost:4317 in a browser. For the approval smoke test, select **Approvals** and review the exact generated filename/content. Do not approve unknown requests. The `demo-workspace` directory contains only harmless sample notes.
+Open http://localhost:4317 in a browser. For the approval smoke test, select **Requests** and review the exact generated filename/content. Do not approve unknown requests. The `demo-workspace` directory contains only harmless sample notes.
 
 ### MCP client configuration example
 
