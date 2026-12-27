@@ -495,3 +495,98 @@ test('latest activity explains itself when the only request is still waiting', a
   assert.match(page.text(), /Latest activity.*Nothing has finished yet/);
   assert.doesNotMatch(page.text(), /No requests have come/);
 });
+
+const catOf = page => page.$('#cat');
+const waving = page => catOf(page).classList.contains('waving');
+/** The stand-in page has no styles, so the test says when an animation ends or is dropped. */
+const animation = (page, type, animationName) => catOf(page).dispatch(type, { animationName });
+
+test('a click makes the cat wave once, and more clicks change nothing until it is over', async t => {
+  const page = await open(t, fakeGateway());
+  assert.equal(catOf(page).dataset.mood, 'calm');
+  await page.click(catOf(page));
+  assert.ok(waving(page));
+  page.writes.length = 0;
+  await page.click(catOf(page));
+  await page.click(catOf(page));
+  assert.ok(!page.writes.includes(catOf(page)), 'the wave was started again');
+  animation(page, 'animationend', 'cat-rest');
+  assert.ok(waving(page));
+  animation(page, 'animationend', 'cat-wave');
+  assert.ok(!waving(page));
+  await page.click(catOf(page));
+  assert.ok(waving(page), 'it can wave again');
+  assert.deepEqual(page.posts(), []);
+});
+
+test('a waiting request and a failed check win over the wave', async t => {
+  const gateway = fakeGateway(), page = await open(t, gateway);
+  await page.click(catOf(page));
+  gateway.pending = [pending('a')];
+  await page.advance(2000);
+  assert.equal(catOf(page).dataset.mood, 'waiting');
+  assert.match(page.$('#cat-title').textContent, /One request is waiting/);
+  // The browser drops the wave when the mood changes, and it must not come back afterwards.
+  animation(page, 'animationcancel', 'cat-wave');
+  await page.click(catOf(page));
+  assert.ok(!waving(page));
+  await page.click(control(page, 0, 'Approve'));
+  assert.equal(catOf(page).dataset.mood, 'approved');
+  await page.click(catOf(page));
+  assert.ok(!waving(page));
+  gateway.check = failed('AUDIT_INTEGRITY_FAILURE');
+  await page.advance(4000);
+  assert.equal(catOf(page).dataset.mood, 'alarm');
+  await page.click(catOf(page));
+  assert.ok(!waving(page));
+});
+
+test('the cat keeps still when it is paused or motion is reduced', async t => {
+  const page = await open(t, fakeGateway()), pause = page.$('[data-cat=pause]');
+  await page.click(pause);
+  await page.click(catOf(page));
+  assert.ok(!waving(page));
+  await page.click(pause);
+  page.motion.matches = true;
+  await page.click(catOf(page));
+  assert.ok(!waving(page));
+  page.motion.matches = false;
+  await page.click(catOf(page));
+  assert.ok(waving(page));
+});
+
+test('the cat looks around while the demo runs, finishes its look, and is calm again', async t => {
+  const gateway = fakeGateway({ '/api/demo/run': { status: 200, body: { runId: 'r', total: 9, blocked: 6, allowed: 3, errors: 1 } } });
+  const page = await open(t, gateway, { hash: '#try' });
+  await page.click(page.$('#run-demo'));
+  assert.equal(page.$('#run-demo').textContent, 'Run the demo', 'the demo is already over');
+  assert.equal(catOf(page).dataset.mood, 'looking');
+  assert.equal(page.$('#cat-title').textContent, 'Looking at the demo');
+  await page.click(catOf(page));
+  assert.ok(waving(page));
+  await page.advance(2000);
+  assert.equal(catOf(page).dataset.mood, 'looking', 'the look is not cut short by the end of the demo');
+  // Nor is a second run during the same look by the end of the first.
+  gateway['/api/demo/run'] = 'hang';
+  await page.click(page.$('#run-demo'));
+  await page.advance(20000);
+  assert.equal(catOf(page).dataset.mood, 'looking');
+  // The run is given up after a minute, and the look ends with its pass.
+  await page.advance(43500);
+  assert.match(page.$('#demo-text').textContent, /can’t tell whether it finished/);
+  assert.equal(catOf(page).dataset.mood, 'calm');
+  assert.equal(page.$('#cat-title').textContent, 'Nothing is waiting');
+});
+
+test('a request and a failed check show at once, even while the demo runs', async t => {
+  const gateway = fakeGateway({ '/api/demo/run': 'hang' }), page = await open(t, gateway, { hash: '#try' });
+  await page.click(page.$('#run-demo'));
+  gateway.pending = [pending('a')];
+  await page.advance(2000);
+  assert.equal(catOf(page).dataset.mood, 'waiting');
+  assert.match(page.$('#cat-title').textContent, /One request is waiting/);
+  gateway.check = failed('AUDIT_INTEGRITY_FAILURE');
+  await page.advance(4000);
+  assert.equal(catOf(page).dataset.mood, 'alarm');
+  assert.equal(page.$('#cat-title').textContent, 'New requests are refused');
+});

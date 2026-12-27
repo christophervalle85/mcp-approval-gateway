@@ -9,7 +9,7 @@ import {
   neededApproval, nextHealth, nextList, oldFinished, pausedNote, readCheck, readList, resultOf, screenFor, secondsLeft,
   settleRequests, statusOf, stepsOf, titleOf, viewFromHash, visibleText, whyOf
 } from '../public/dashboard-model.mjs';
-import { labelsFor, readChoice, writeChoice } from '../public/cat.mjs';
+import { canWave, labelsFor, readChoice, writeChoice } from '../public/cat.mjs';
 import { ApprovalQueue } from '../src/approvals.mjs';
 import { AuditStore } from '../src/audit.mjs';
 import { runDemo } from '../src/demo.mjs';
@@ -336,6 +336,26 @@ test('the heading and the cat follow the state, and the cat celebrates only an a
   assert.equal(mood([], 'failed'), 'alarm');
   assert.equal(mood([card('waiting')], 'unreachable'), 'still');
   assert.equal(mood([], 'unclear'), 'still');
+});
+
+test('the cat looks around during the demo only when nothing needs attention', () => {
+  const card = (phase, changedAt) => ({ id: phase, phase, changedAt, request: pending(phase) });
+  const cat = (cards, state = 'ok') => catFor({ health: { state }, cards, now: START, demo: true });
+  assert.deepEqual(cat([]), { mood: 'looking', title: 'Looking at the demo', detail: 'Nothing is waiting' });
+  // What happened to a request stays in words.
+  assert.deepEqual(cat([card('expired')]), { mood: 'looking', title: 'The request expired', detail: 'Nothing was created' });
+  // Everything else looks and reads as it does without the demo.
+  for (const [cards, state] of [[[card('waiting')]], [[card('denied', 1), card('waiting')]], [[card('created')]], [[card('approved')]], ...['failed', 'unreachable', 'unclear', 'nolist', 'checking'].map(name => [[], name])]) {
+    assert.deepEqual(cat(cards, state), catFor({ health: { state: state ?? 'ok' }, cards, now: START }), state ?? cards.at(-1).phase);
+  }
+});
+
+test('the cat waves back only when nothing needs attention and it may move', () => {
+  const free = { mood: 'calm', paused: false, reduced: false };
+  for (const mood of ['calm', 'looking', 'watching']) assert.equal(canWave({ ...free, mood }), true, mood);
+  for (const mood of ['waiting', 'approved', 'alarm', 'still', undefined]) assert.equal(canWave({ ...free, mood }), false, String(mood));
+  assert.equal(canWave({ ...free, paused: true }), false);
+  assert.equal(canWave({ ...free, reduced: true }), false);
 });
 
 test('page addresses, the model status and the cat choice are read safely', () => {

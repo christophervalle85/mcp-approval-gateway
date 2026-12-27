@@ -167,6 +167,11 @@ dialog::backdrop { background: rgb(24 33 31 / .55); }
   .c-risk { width: 64px; padding-right: 0; }
   td .st { white-space: normal; }
 }
+/* The words beside the cat take up to three lines here. Room for all three, so the cat stays put when they change. */
+@media (min-width: 821px) and (max-width: 1100px) {
+  .say { display: flex; flex-direction: column; min-height: 131px; }
+  .say .cat-controls { margin-top: auto; }
+}
 @media (max-width: 820px) {
   html { scroll-padding-bottom: 96px; }
   html:has(#jump:not([hidden])) { scroll-padding-bottom: 144px; }

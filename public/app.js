@@ -10,7 +10,7 @@ const state = {
   view: viewFromHash(location.hash), screen: 'checking',
   health: { state: 'checking', misses: 0 }, list: { state: 'checking', misses: 0 },
   items: [], rows: [], recent: [], cards: [], pending: [], last: null,
-  filter: 'all', onlyApprovals: false, detail: null
+  filter: 'all', onlyApprovals: false, detail: null, demo: false
 };
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
@@ -346,7 +346,7 @@ function renderFrame() {
   const page = { failed: 'Log check failed', unreachable: 'Can’t reach the gateway', unclear: 'Check unavailable', nolist: 'Can’t load the requests' }[screen] ?? VIEWS[state.view];
   const title = `${waiting ? `(${waiting}) ` : ''}${page} · MCP Approval Gateway`;
   if (document.title !== title) document.title = title;
-  const cat = catFor({ health: { state: screen }, cards: state.cards, now: Date.now() });
+  const cat = catFor({ health: { state: screen }, cards: state.cards, now: Date.now(), demo: state.demo });
   if ($('cat').dataset.mood !== cat.mood) $('cat').dataset.mood = cat.mood;
   text($('cat-title'), cat.title);
   text($('cat-detail'), cat.detail);
@@ -753,11 +753,25 @@ async function describeDemo(result) {
     : `${total} requests sent: ${blocked} blocked and ${allowed} let through, of which ${errors} failed.`;
 }
 function showOutcome(node, bad) { node.classList.toggle('bad', bad); node.hidden = false; }
+/** One pass of the cat looking around. The demo can end within a moment, so the cat always finishes a pass. */
+const LOOK = 3000;
+const looking = { since: 0, timer: 0 };
+function watchDemo() {
+  clearTimeout(looking.timer);
+  if (!state.demo) looking.since = performance.now();
+  state.demo = true;
+  renderFrame();
+}
+function demoOver() {
+  const left = LOOK - (performance.now() - looking.since) % LOOK;
+  looking.timer = setTimeout(() => { state.demo = false; renderFrame(); }, left);
+}
 $('run-demo').addEventListener('click', async () => {
   const control = $('run-demo');
   if (control.getAttribute('aria-disabled') === 'true') return;
   control.setAttribute('aria-disabled', 'true');
   text(control, 'Running the demo…');
+  watchDemo();
   let message, bad = false;
   try {
     const reply = await request('/api/demo/run', { body: {}, timeout: 60000 });
@@ -776,6 +790,7 @@ $('run-demo').addEventListener('click', async () => {
   control.removeAttribute('aria-disabled');
   text(control, 'Run the demo');
   pollLog();
+  demoOver();
 });
 
 async function checkModel() {

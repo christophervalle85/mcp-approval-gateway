@@ -382,7 +382,8 @@ const FINISHED = Object.freeze({
   closed: ['calm', 'Closed, not approved', 'Nothing was created'],
   lost: ['calm', 'A request was closed', 'No result in the log yet']
 });
-export function catFor({ health, cards, now }) {
+/** demo: the demo on Try it is running. It only shows while nothing needs attention, and never replaces news of a request. */
+export function catFor({ health, cards, now, demo = false }) {
   const say = ([mood, title, detail]) => ({ mood, title, detail });
   if (health.state === 'failed') return say(['alarm', 'New requests are refused', 'The log failed its check']);
   if (health.state === 'unreachable') return say(['still', 'Can’t reach the gateway', 'Its state is unknown']);
@@ -396,7 +397,8 @@ export function catFor({ health, cards, now }) {
       : say(['waiting', `${open.length} requests are waiting`, `${left} left for the first`]);
   }
   const last = cards.reduce((latest, card) => (card.changedAt ?? 0) >= (latest?.changedAt ?? 0) ? card : latest, null);
-  return say(FINISHED[last?.phase] ?? ['calm', 'Nothing is waiting', 'New requests appear here']);
+  const [mood, ...words] = FINISHED[last?.phase] ?? (demo ? ['calm', 'Looking at the demo', 'Nothing is waiting'] : ['calm', 'Nothing is waiting', 'New requests appear here']);
+  return say([demo && mood === 'calm' ? 'looking' : mood, ...words]);
 }
 
 /* Rules */

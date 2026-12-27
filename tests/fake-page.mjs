@@ -46,6 +46,7 @@ class Element {
     return {
       contains: name => names.has(name),
       add: name => { this.className = [...names.add(name)].join(' '); },
+      remove: name => { names.delete(name); this.className = [...names].join(' '); },
       toggle: (name, on = !names.has(name)) => { if (on) names.add(name); else names.delete(name); this.className = [...names].join(' '); }
     };
   }
@@ -161,7 +162,7 @@ export async function openPage(t, gateway, { hash = '', height = 100000, menu = 
   let timerId = 0;
   const later = (task, ms = 0, every) => { timers.set(++timerId, { task, at: page.now + ms, every }); return timerId; };
   page = {
-    now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu, ends,
+    motion: { matches: false }, now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu, ends,
     time: () => start + page.now,
     scrollTo(y) { page.scrollY = Math.max(0, y); },
     /** Move the clock, running each timer in its turn. */
@@ -210,7 +211,7 @@ export async function openPage(t, gateway, { hash = '', height = 100000, menu = 
   const globals = {
     document: page.document, location: page.location, addEventListener: listen, window: { addEventListener: listen },
     innerHeight: height, scrollTo: (_, y) => page.scrollTo(y), scrollBy: ({ top }) => page.scrollTo(page.scrollY + top),
-    getSelection: () => ({ isCollapsed: true, rangeCount: 0, focusNode: null }), localStorage: { getItem: () => '', setItem() {} },
+    getSelection: () => ({ isCollapsed: true, rangeCount: 0, focusNode: null }), localStorage: { getItem: () => '', setItem() {} }, matchMedia: () => page.motion,
     performance: { now: () => page.now },
     getComputedStyle: node => ({ position: node.tag === 'nav' && menu ? 'fixed' : 'static' }),
     Date: class extends RealDate {
