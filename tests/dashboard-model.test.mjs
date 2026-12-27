@@ -255,6 +255,26 @@ test('labels match the records the gateway writes for each approval result', () 
   assert.ok([yes, no, late].every(neededApproval));
 }));
 
+test('a call the stopped worker never got is not blamed on the rules or the person', () => withGateway(async ({ store, write }) => {
+  let closed = false;
+  const workerClosed = () => closed;
+  await write('during.txt', async () => { closed = true; return { approved: true }; }, { workerClosed });
+  await write('after.txt', async () => assert.fail('Nobody should be asked'), { workerClosed });
+  const [after, during] = store.activity();
+  for (const item of [after, during]) {
+    assert.equal(statusOf(item).label, 'Blocked');
+    assert.equal(whyOf(item), 'The notes worker had stopped, so it never ran');
+  }
+  assert.deepEqual(stepsOf(after).map(step => step.title), ['The notes worker had stopped']);
+  assert.deepEqual(stepsOf(during).map(step => step.title), ['Paused to ask for approval', 'The notes worker had stopped']);
+  // The card says the same, whether or not it was answered and even if its time had just run out.
+  for (const answer of [{ phase: 'approved', answer: 'approve' }, { phase: 'denied', answer: 'deny' }, { phase: 'settling', goneAt: START }]) {
+    const [card] = settleRequests([{ id: during.id, request: pending(during.id), ...answer }], [during], START + 1000);
+    assert.equal(card.phase, 'stopped');
+    assert.match(resultOf(card).text, /worker stopped, so this never ran\. Nothing was created/);
+  }
+}));
+
 test('counts add up to All, and the demo counts each request once', () => withGateway(async ({ store, workspaceRoot }) => {
   const reply = await runDemo({ store, workspaceRoot });
   const items = store.activity();
@@ -332,7 +352,7 @@ test('the heading and the cat follow the state, and the cat celebrates only an a
   assert.equal(catFor({ health: { state: 'ok' }, cards: [card('waiting')], now: START }).detail, '1:30 left to answer');
   assert.equal(mood([card('created'), card('waiting')]), 'waiting');
   assert.equal(mood([card('denied', 1), card('created', 2)]), 'approved');
-  for (const phase of ['denied', 'expired', 'cancelled', 'closed', 'lost', 'failed', 'unconfirmed']) assert.equal(mood([card(phase)]), 'calm', phase);
+  for (const phase of ['denied', 'expired', 'cancelled', 'stopped', 'closed', 'lost', 'failed', 'unconfirmed']) assert.equal(mood([card(phase)]), 'calm', phase);
   assert.equal(mood([], 'failed'), 'alarm');
   assert.equal(mood([card('waiting')], 'unreachable'), 'still');
   assert.equal(mood([], 'unclear'), 'still');
