@@ -15,25 +15,38 @@ export function redact(text) {
     .slice(0, 180);
 }
 
+/** Arguments come from a model, and some objects cannot be converted to text, so only text is shown. */
+function label(value, missing = '<missing>') {
+  if (value === undefined || value === null) return missing;
+  return typeof value === 'string' ? redact(value) : '<not text>';
+}
+
 export function describeInput(tool, args) {
   // Intentionally avoid logging full arguments, file contents or URL query strings.
   if (!args || typeof args !== 'object') return 'Invalid input';
-  if (tool === 'file.write') return `new note: ${redact(args.path ?? '<missing>')} (content not logged)`;
-  if (tool === 'file.read') return `path: ${redact(args.path ?? '<missing>')}`;
+  if (tool === 'file.write') return `new note: ${label(args.path)} (content not logged)`;
+  if (tool === 'file.read') return `path: ${label(args.path)}`;
   if (tool === 'network.fetch') {
     let host = 'invalid URL';
     try { host = new URL(args.url).host; } catch { /* ignore malformed input */ }
-    return `${redact(args.method ?? '?')} ${redact(host)}`;
+    return `${label(args.method, '?')} ${redact(host)}`;
   }
   if (tool === 'shell.exec') return 'Shell command requested (arguments not retained)';
   return 'Tool arguments not retained';
 }
 
+const WORKER_CLOSED = Object.freeze({
+  decision: 'block', outcome: 'blocked', ruleId: 'MCP_WORKER_CLOSED',
+  reason: 'The worker that runs this call has stopped. It stays stopped until the gateway is restarted.',
+  summary: 'Not run: the worker has stopped. Restart the gateway.'
+});
+
 /**
  * Pre-execution guard for in-process tools. A callback is invoked only on ALLOW.
  * This cannot intercept calls that bypass the wrapper.
+ * workerClosed tells whether the process behind execute is gone for good.
  */
-export async function guardedToolCall({ agentId, runId, tool, args, execute, store, workspaceRoot, source = 'integration', requestApproval, signal, recordStart = false }) {
+export async function guardedToolCall({ agentId, runId, tool, args, execute, store, workspaceRoot, source = 'integration', requestApproval, signal, recordStart = false, workerClosed = () => false }) {
   if (typeof execute !== 'function') throw new TypeError('An execution callback is required.');
   // Audit integrity must be healthy before any trusted adapter can run.
   // Never execute first and discover a broken log after the side effect.
@@ -54,6 +67,14 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     summary: policy.decision === 'block' ? 'Execution prevented by policy.' : '',
     durationMs: 0
   };
+
+  // Check before asking: a person must not be asked to approve something that can't run.
+  if (policy.decision !== 'block' && workerClosed()) {
+    Object.assign(event, WORKER_CLOSED);
+    event.durationMs = Math.round((performance.now() - start) * 10) / 10;
+    store.add(event);
+    return { event, result: null };
+  }
 
   if (policy.decision === 'allow' && recordStart) {
     event.approvalId = event.id; // stable request identity for lifecycle projection
@@ -80,7 +101,9 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     // A cancellation wins even if an approval reply races with the abort.
     // Never leave a blocked write labelled APPROVAL_GRANTED or successful.
     const cancelledDuringApproval = signal?.aborted === true;
-    const approved = response?.approved === true && !cancelledDuringApproval;
+    // The worker may have stopped during the wait. Nothing below waits before execute starts.
+    const closedDuringApproval = !cancelledDuringApproval && workerClosed();
+    const approved = response?.approved === true && !cancelledDuringApproval && !closedDuringApproval;
     event.decision = approved ? 'allow' : 'block';
     event.ruleId = cancelledDuringApproval ? 'MCP_CANCELLED' : approved ? 'APPROVAL_GRANTED' : 'APPROVAL_DENIED';
     event.reason = cancelledDuringApproval ? 'Client cancelled while awaiting human approval.' :
@@ -88,6 +111,7 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     event.outcome = approved ? 'success' : 'blocked';
     event.summary = cancelledDuringApproval ? 'Cancellation prevented downstream execution.' :
       approved ? 'Human approval granted; executing controlled adapter.' : 'Note creation prevented: approval denied, unavailable, or expired.';
+    if (closedDuringApproval) Object.assign(event, WORKER_CLOSED);
     if (event.decision === 'block') {
       event.durationMs = Math.round((performance.now() - start) * 10) / 10;
       store.add({ ...event });
@@ -134,10 +158,10 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
       event.ruleId = 'MCP_OUTCOME_UNKNOWN';
       event.reason = signal?.aborted
         ? 'The client cancelled after execution began. Side effects may have already occurred.'
-        : 'Native or downstream acknowledgement was lost after dispatch; side effects may already have occurred.';
+        : 'Native or downstream acknowledgement was lost after dispatch, or a write stopped part-way; side effects may already have occurred.';
       event.summary = signal?.aborted
         ? 'Downstream was cancelled; execution outcome is uncertain, not safely rolled back.'
-        : 'Downstream failed or timed out; write outcome unknown, not safely rolled back.';
+        : 'The action failed or timed out after it started; write outcome unknown, not safely rolled back.';
     } else {
       event.summary = 'Execution failed; raw error details withheld from audit storage.';
     }

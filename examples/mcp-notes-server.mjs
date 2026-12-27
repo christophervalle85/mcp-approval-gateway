@@ -26,6 +26,7 @@ for await (const line of createInterface({input:process.stdin,crlfDelay:Infinity
   if (method === 'tools/list') { reply(id,{ tools }); continue; }
   if (method !== 'tools/call') { error(id,-32601,'Unsupported method.'); continue; }
   const {name,arguments:args} = msg.params ?? {};
+  let created=false;
   // Defense in depth: validate again inside downstream, not only in gateway.
   try {
     if (name === 'read_note') {
@@ -37,9 +38,14 @@ for await (const line of createInterface({input:process.stdin,crlfDelay:Infinity
       let fd;
       try {
         fd=openSync(check.candidate, constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
+        created=true;
         writeFileSync(fd,args.content,'utf8');
       } finally { if (fd !== undefined) closeSync(fd); }
       reply(id,{content:[{type:'text',text:'Note created with exclusive new-file semantics.'}]});
     } else { error(id,-32601,'Tool not permitted.'); }
-  } catch { reply(id,{isError:true,content:[{type:'text',text:'Operation could not be completed safely.'}]}); }
+  } catch {
+    // Once the note's file exists, the gateway must not report that nothing happened.
+    reply(id,{isError:true,content:[{type:'text',text:'Operation could not be completed safely.'}],
+      ...(created?{_meta:{'dev.agentblackbox/outcomeUnknown':true}}:{})});
+  }
 }

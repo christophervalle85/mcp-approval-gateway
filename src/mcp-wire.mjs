@@ -54,6 +54,8 @@ export class McpPeer {
     this.pending = new Map();
     this.nextId = 1;
     this.closed = false;
+    this.closing = new AbortController();
+    this.closedSignal = this.closing.signal; // for work that should stop when the worker does
     this.unlisten = readJsonLines(child.stdout, {
       onMessage: response => {
         if (typeof response.method === 'string') {
@@ -126,5 +128,6 @@ export class McpPeer {
     for (const wait of this.pending.values()) { clearTimeout(wait.timer); wait.cleanup(); wait.reject(error); }
     this.pending.clear();
     if (!this.child.killed) this.child.kill('SIGTERM');
+    this.closing.abort();
   }
 }

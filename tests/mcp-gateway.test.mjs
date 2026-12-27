@@ -61,10 +61,11 @@ async function fixture(fn,{dashboard=true,preload}={}) {
 }
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function waitForApproval(controller){
-  for(let i=0;i<100;i++){const p=controller.approvalQueue.list()[0];if(p)return p;await sleep(20)}
+async function waitForApprovals(controller,count){
+  for(let i=0;i<200;i++){const list=controller.approvalQueue.list();if(list.length>=count)return list;await sleep(20)}
   throw Error('Approval did not arrive');
 }
+const waitForApproval=async controller=>(await waitForApprovals(controller,1))[0];
 
 test('MCP stdio initialization gates requests, advertises only approved tools, and forwards real read',()=>fixture(async({client,controller,dataFile})=>{
   const early=await client.request('tools/list').p;
@@ -167,7 +168,7 @@ McpPeer.prototype.request=async function(method,params,options){
 };`;
 const approveWrite=async(client,controller)=>{
   await client.initialize();
-  const call=client.request('tools/call',{name:'write_note',arguments:{path:'sent.txt',content:'text'}});
+  const call=client.request('tools/call',{name:'write_note',arguments:{path:'sent.txt',content:'sent text'}});
   controller.approvalQueue.finish((await waitForApproval(controller)).id,true);
   return (await call.p).result;
 };
@@ -176,7 +177,7 @@ test('MCP reports an unknown outcome when the reply to a completed write is lost
   const result=await approveWrite(client,controller);
   assert.equal(result.isError,true);
   assert.equal(result.content[0].text,UNKNOWN);
-  assert.equal(readFileSync(join(workspaceRoot,'sent.txt'),'utf8'),'text');
+  assert.equal(readFileSync(join(workspaceRoot,'sent.txt'),'utf8'),'sent text');
   assert.equal(controller.store.list()[0].ruleId,'MCP_OUTCOME_UNKNOWN');
 },{preload:writeRequest("await send(); throw new Error('reply lost');")}));
 
@@ -188,6 +189,112 @@ test('MCP reports a plain failure, not an unknown outcome, when a write was neve
   assert.deepEqual([latest.ruleId,latest.outcome],['APPROVAL_GRANTED','error']);
   assert.equal(existsSync(join(workspaceRoot,'sent.txt')),false);
 },{preload:writeRequest('this.close(); return send();')}));
+
+const RESTART='The notes worker has stopped, so this call was not run. Restart the gateway to use it again.';
+const latest=(controller,count)=>controller.store.list().slice(0,count).map(event=>[event.tool,event.ruleId,event.outcome]);
+
+// The worker is paused, so the call really times out. It gets the stop signal when it continues.
+const timedOutWrite=writeRequest(`this.timeoutMs=50; process.kill(this.child.pid,'SIGSTOP');
+  try { return await send(); } finally { process.kill(this.child.pid,'SIGCONT'); }`);
+
+test('after a timed-out write, later calls are refused and logged without asking for approval',()=>fixture(async({client,controller,workspaceRoot})=>{
+  const first=await approveWrite(client,controller);
+  assert.equal(first.content[0].text,UNKNOWN);
+  const asked=[];
+  const wait=controller.approvalQueue.wait.bind(controller.approvalQueue);
+  controller.approvalQueue.wait=request=>{asked.push(request.filename);return wait(request);};
+  const before=controller.store.list().length;
+  for(const [name,args] of [['write_note',{path:'later.txt',content:'text'}],['read_note',{path:'notes.txt'}]]){
+    const reply=await client.request('tools/call',{name,arguments:args}).p;
+    assert.equal(reply.result.isError,true,name);
+    assert.equal(reply.result.content[0].text,RESTART,name);
+  }
+  assert.deepEqual(asked,[]);
+  assert.equal(controller.store.list().length,before+2);
+  assert.deepEqual(latest(controller,2),[['file.read','MCP_WORKER_CLOSED','blocked'],['file.write','MCP_WORKER_CLOSED','blocked']]);
+  // A call the policy refuses keeps its own rule.
+  const hidden=await client.request('tools/call',{name:'read_note',arguments:{path:'.env'}}).p;
+  assert.equal(hidden.result.content[0].text,'Denied: DENY_SENSITIVE_FILE');
+  assert.equal(existsSync(join(workspaceRoot,'later.txt')),false);
+},{preload:timedOutWrite}));
+
+test('when a sent write times out, another write still waiting for approval is refused, not unknown',()=>fixture(async({client,controller,workspaceRoot})=>{
+  await client.initialize();
+  const write=path=>client.request('tools/call',{name:'write_note',arguments:{path,content:'text'}});
+  const sent=write('sent.txt'), waiting=write('waiting.txt');
+  controller.approvalQueue.finish((await waitForApprovals(controller,2)).find(item=>item.filename==='sent.txt').id,true);
+  assert.equal((await sent.p).result.content[0].text,UNKNOWN);
+  assert.equal((await waiting.p).result.content[0].text,RESTART);
+  const final=controller.store.activity().map(item=>[item.input.match(/\w+\.txt/)[0],item.ruleId]).sort();
+  assert.deepEqual(final,[['sent.txt','MCP_OUTCOME_UNKNOWN'],['waiting.txt','MCP_WORKER_CLOSED']]);
+  assert.equal(existsSync(join(workspaceRoot,'waiting.txt')),false);
+},{preload:timedOutWrite}));
+
+test('a waiting approval is withdrawn when the worker stops',()=>fixture(async({client,controller,workspaceRoot,child})=>{
+  await client.initialize();
+  const call=client.request('tools/call',{name:'write_note',arguments:{path:'waiting.txt',content:'text'}});
+  const pending=await waitForApproval(controller);
+  child.kill('SIGUSR2');
+  const reply=await call.p;
+  assert.equal(reply.result.isError,true);
+  assert.equal(reply.result.content[0].text,RESTART);
+  for(let i=0;i<50&&controller.approvalQueue.list().length;i++)await sleep(20);
+  assert.equal(controller.approvalQueue.finish(pending.id,true),false);
+  assert.deepEqual(latest(controller,2),[['file.write','MCP_WORKER_CLOSED','blocked'],['file.write','REQUIRE_NOTE_APPROVAL','pending']]);
+  assert.equal(controller.store.activity().length,1);
+  assert.equal(existsSync(join(workspaceRoot,'waiting.txt')),false);
+// Lets the test stop the worker at a chosen moment.
+},{preload:`import { McpPeer } from ${JSON.stringify(pathToFileURL(join(project,'src/mcp-wire.mjs')).href)};
+const request=McpPeer.prototype.request;
+McpPeer.prototype.request=function(...args){
+  if(!process.listenerCount('SIGUSR2'))process.on('SIGUSR2',()=>this.child.kill('SIGKILL'));
+  return request.apply(this,args);
+};`}));
+
+// Loaded into the notes server: a note's file is created, but only part of its text is saved.
+const partialWrite=`import fs from 'node:fs';import { syncBuiltinESMExports } from 'node:module';
+const write=fs.writeFileSync;
+fs.writeFileSync=(target,text,...rest)=>{ if(typeof target!=='number')return write(target,text,...rest); write(target,text.slice(0,4)); throw new Error('disk full'); };
+syncBuiltinESMExports();`;
+const inWorker=code=>`import child from 'node:child_process';import { syncBuiltinESMExports } from 'node:module';
+const spawn=child.spawn;
+child.spawn=(command,args,options)=>spawn(command,['--import',${JSON.stringify('data:text/javascript,'+encodeURIComponent(code))},...args],options);
+syncBuiltinESMExports();`;
+
+test('modern stdio: the first call to a worker that cannot start is refused and logged',()=>fixture(async({client,controller})=>{
+  const call=path=>client.request('tools/call',modern({name:'read_note',arguments:{path}})).p;
+  assert.equal((await call('notes.txt')).result.content[0].text,RESTART);
+  assert.equal((await call('.env')).result.content[0].text,'Denied: DENY_SENSITIVE_FILE');
+  assert.deepEqual(latest(controller,9),[['file.read','DENY_SENSITIVE_FILE','blocked'],['file.read','MCP_WORKER_CLOSED','blocked']]);
+},{preload:inWorker('process.exit(3)')}));
+
+test('modern stdio: calls sent together all wait for the worker checks before asking for approval',()=>fixture(async({client,controller})=>{
+  const asked=[];
+  controller.approvalQueue.wait=async request=>{asked.push(request.filename);return {approved:false};};
+  const calls=['one.txt','two.txt'].map(path=>client.request('tools/call',modern({name:'write_note',arguments:{path,content:'text'}})).p);
+  for(const reply of await Promise.all(calls))assert.equal(reply.result.content[0].text,RESTART);
+  assert.deepEqual(asked,[]);
+  assert.deepEqual(latest(controller,9),[['file.write','MCP_WORKER_CLOSED','blocked'],['file.write','MCP_WORKER_CLOSED','blocked']]);
+// Loaded into the gateway process: the worker's tool list is slow to arrive and incomplete.
+},{preload:`import { McpPeer } from ${JSON.stringify(pathToFileURL(join(project,'src/mcp-wire.mjs')).href)};
+const request=McpPeer.prototype.request;
+McpPeer.prototype.request=async function(method,...rest){
+  if(method!=='tools/list')return request.call(this,method,...rest);
+  await new Promise(resolve=>setTimeout(resolve,300)); return {tools:[]};
+};`}));
+
+test('MCP reports an unknown outcome when a note is created but not fully written',()=>fixture(async({client,controller,workspaceRoot})=>{
+  const result=await approveWrite(client,controller);
+  assert.equal(result.isError,true);
+  assert.equal(result.content[0].text,UNKNOWN);
+  assert.deepEqual(latest(controller,1),[['file.write','MCP_OUTCOME_UNKNOWN','error']]);
+  assert.equal(readFileSync(join(workspaceRoot,'sent.txt'),'utf8'),'sent');
+  // The worker itself still works, and an existing file is a plain failure: nothing was created.
+  const again=client.request('tools/call',{name:'write_note',arguments:{path:'sent.txt',content:'other'}});
+  controller.approvalQueue.finish((await waitForApproval(controller)).id,true);
+  assert.equal((await again.p).result.content[0].text,'Downstream MCP tool failed; see local audit.');
+  assert.deepEqual(latest(controller,1),[['file.write','APPROVAL_GRANTED','error']]);
+},{preload:inWorker(partialWrite)}));
 
 test('MCP gate fails closed if approval controller is offline',()=>fixture(async({client,workspaceRoot})=>{
   await client.initialize();

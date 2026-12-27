@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AuditStore } from '../src/audit.mjs';
@@ -46,4 +46,17 @@ test('forged pending transaction triggers quarantine not automatic recovery',()=
   const pending=file+'.pending.json';
   writeFileSync(pending,readFileSync(pending,'utf8').replace('journal-two','journal-evil'));
   assert.throws(()=>new AuditStore(file),/RECOVERY REQUIRED/);
+}));
+test('a link at the pending journal path counts as an unfinished record, even if its target is missing',()=>fixture(({file,dir})=>{
+  const store=new AuditStore(file);
+  store.add(event('one'));
+  const target=join(dir,'missing.json');
+  symlinkSync(target,file+'.pending.json');
+  assert.throws(()=>store.verify(),/RECOVERY REQUIRED/);
+  assert.throws(()=>store.list(),/RECOVERY REQUIRED/);
+  assert.throws(()=>store.add(event('two')),/RECOVERY REQUIRED/);
+  assert.throws(()=>new AuditStore(file),/Unsafe audit storage path/);
+  assert.equal(existsSync(target),false);
+  unlinkSync(file+'.pending.json');
+  assert.equal(store.verify().records,1);
 }));

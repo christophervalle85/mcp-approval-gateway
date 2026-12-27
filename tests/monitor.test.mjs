@@ -174,3 +174,42 @@ test('a record interrupted after dispatch is completed on restart and never cont
   assert.deepEqual(reopened.list().map(item=>[item.ruleId,item.outcome]),
     [['APPROVAL_GRANTED','success'],['REQUIRE_NOTE_APPROVAL','pending']]);
 }));
+
+test('a worker that closes while a person decides stops an approved write', async () => fixture(async ({ store, workspaceRoot }) => {
+  let closed = false, executed = false;
+  const call = extra => guardedToolCall({
+    store, workspaceRoot, agentId:'test', runId:'worker-closed',
+    tool:'file.write', args:{path:'saved.txt',content:'note'},
+    requestApproval:async()=>{closed=true;return {approved:true};},
+    execute:async()=>{executed=true;return {value:'unexpected'};}, workerClosed:()=>closed, ...extra
+  });
+  const { event, result } = await call();
+  assert.equal(result,null);
+  assert.deepEqual([event.decision,event.ruleId,event.outcome],['block','MCP_WORKER_CLOSED','blocked']);
+  // A client that also cancelled is recorded as a cancellation.
+  closed = false;
+  const controller = new AbortController();
+  const cancelled = await call({ signal:controller.signal, requestApproval:async()=>{closed=true;controller.abort();return {approved:true};} });
+  assert.equal(cancelled.event.ruleId,'MCP_CANCELLED');
+  assert.equal(executed,false);
+  store.verify();
+}));
+
+// Arguments come from JSON, so these are values a model can really send.
+test('blocked calls with arguments that are not text are logged under a fixed label', async () => fixture(async ({ store, workspaceRoot }) => {
+  const odd = JSON.parse('{"toString":1,"valueOf":1,"note":"PRIVATE_VALUE"}');
+  const calls = [
+    ['file.read', { path: odd }, 'DENY_PATH_ESCAPE', 'path: <not text>'],
+    ['file.write', { path: odd, content: 'text' }, 'DENY_PATH_ESCAPE', 'new note: <not text> (content not logged)'],
+    ['file.read', { path: ['PRIVATE_VALUE'] }, 'DENY_PATH_ESCAPE', 'path: <not text>'],
+    ['file.read', { path: null }, 'DENY_PATH_ESCAPE', 'path: <missing>'],
+    ['network.fetch', { method: odd, url: odd }, 'DENY_UNAPPROVED_EGRESS', '<not text> invalid URL']
+  ];
+  for (const [tool, args, ruleId, input] of calls) {
+    await guardedToolCall({ store, workspaceRoot, agentId:'test', runId:'odd', tool, args, execute:async()=>assert.fail('must not run') });
+    const [logged] = store.list();
+    assert.deepEqual([logged.tool,logged.ruleId,logged.outcome,logged.input],[tool,ruleId,'blocked',input]);
+  }
+  assert.equal(store.list().length,calls.length);
+  assert.doesNotMatch(readFileSync(store.filename,'utf8'),/PRIVATE_VALUE/);
+}));

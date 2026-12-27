@@ -6,13 +6,13 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  constants, mkdirSync, rmdirSync, existsSync, lstatSync, statSync, readFileSync,
+  constants, mkdirSync, rmdirSync, lstatSync, statSync, readFileSync,
   openSync, closeSync, writeSync, fsyncSync, renameSync, unlinkSync, chmodSync, copyFileSync
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { groupAuditEvents, filterActivity } from './activity.mjs';
-import { appendJournaled, finishPending } from './audit-journal.mjs';
+import { appendJournaled, entryAt, finishPending } from './audit-journal.mjs';
 import { assertExternalReceipt } from './checkpoints.mjs';
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -33,10 +33,8 @@ function turnOf(path) {
   catch (e) { if (e.code !== 'ENOENT') throw e; return FREE; }
 }
 function assertFile(path) {
-  if (existsSync(path)) {
-    const s = lstatSync(path);
-    if (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1) throw new Error(`Unsafe audit storage path: ${path}`);
-  }
+  const s = entryAt(path);
+  if (s && (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1)) throw new Error(`Unsafe audit storage path: ${path}`);
 }
 function rows(content) {
   if (content && !content.endsWith('\n')) throw new Error('Incomplete audit record; refusing to continue.');
@@ -44,7 +42,7 @@ function rows(content) {
 }
 function readBounded(path) {
   assertFile(path);
-  if (!existsSync(path)) return '';
+  if (!entryAt(path)) return '';
   if (statSync(path).size > MAX_BYTES) throw new Error('Audit storage reached maximum supported size.');
   return readFileSync(path, 'utf8');
 }
@@ -94,7 +92,7 @@ export class AuditStore extends EventEmitter {
     mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     for (const file of [filename, this.macFile, this.keyFile, this.anchorFile, this.pendingFile]) assertFile(file);
     this.locked(() => {
-      const present = [this.macFile, this.keyFile, this.anchorFile].map(existsSync);
+      const present = [this.macFile, this.keyFile, this.anchorFile].map(path => Boolean(entryAt(path)));
       if (present.some(Boolean) && !present.every(Boolean)) throw new Error('Audit integrity metadata incomplete; refusing to reinitialize.');
       if (!present.some(Boolean)) {
         const original = rows(readBounded(filename));
@@ -103,7 +101,7 @@ export class AuditStore extends EventEmitter {
         if (original.length) {
           // Keep the original bytes before trust-on-first-use sealing.
           const backup = filename + '.pre-v06.jsonl';
-          if (existsSync(backup)) throw Error('Existing migration backup; stop and review before sealing.');
+          if (entryAt(backup)) throw Error('Existing migration backup; stop and review before sealing.');
           copyFileSync(filename, backup, constants.COPYFILE_EXCL);
           chmodSync(backup, 0o600);
         }
@@ -117,7 +115,7 @@ export class AuditStore extends EventEmitter {
         });
         writeAtomic(this.macFile, sigs.length ? sigs.join('\n') + '\n' : '');
         writeAtomic(this.anchorFile, JSON.stringify({seq:original.length,mac:prev}) + '\n');
-        if (!existsSync(filename)) { const fd=openSync(filename, constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW, 0o600); closeSync(fd); }
+        if (!entryAt(filename)) { const fd=openSync(filename, constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW, 0o600); closeSync(fd); }
       }
       finishPending(this,{sign,safeEqual,appendDurable,writeAtomic});
       this.verifyUnsafe();
@@ -162,7 +160,7 @@ export class AuditStore extends EventEmitter {
     return Buffer.from(raw,'hex');
   }
   verifyUnsafe({allowPending=false}={}) {
-    if(!allowPending && existsSync(this.pendingFile))throw Error('RECOVERY REQUIRED: outstanding authenticated audit transaction. Restart to recover.');
+    if(!allowPending && entryAt(this.pendingFile))throw Error('RECOVERY REQUIRED: outstanding authenticated audit transaction. Restart to recover.');
     const content = rows(readBounded(this.filename));
     const signatures = rows(readBounded(this.macFile));
     const checkpoint = JSON.parse(readBounded(this.anchorFile));

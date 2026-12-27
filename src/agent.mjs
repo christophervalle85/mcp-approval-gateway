@@ -145,7 +145,7 @@ export async function runAgent({ prompt, store, workspaceRoot, chat, model = DEF
     if (calls.length > maxToolCalls - events.length) {
       return { runId, model, status: 'limit-reached', answer: 'Tool-call limit reached. No additional actions were executed.', toolCalls: events.length, events };
     }
-    messages.push({ role: 'assistant', content: lastAnswer, tool_calls: calls.map(c => ({ type: 'function', function: { name: String(c?.function?.name ?? ''), arguments: parseArguments(c?.function?.arguments) ?? {} } })) });
+    messages.push({ role: 'assistant', content: lastAnswer, tool_calls: calls.map(c => ({ type: 'function', function: { name: typeof c?.function?.name === 'string' ? c.function.name : '', arguments: parseArguments(c?.function?.arguments) ?? {} } })) });
     for (const call of calls) {
       const requested = typeof call?.function?.name === 'string' ? call.function.name.slice(0, 100) : '(invalid tool)';
       const tool = Object.hasOwn(toolNames, requested) ? toolNames[requested] : requested;

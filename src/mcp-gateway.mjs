@@ -110,7 +110,8 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
     const body=JSON.stringify({id:request.id,runId:request.runId,agentId:request.agentId,tool:request.tool,args:request.args});
     const response=await fetch(`http://127.0.0.1:${port}/api/mcp/approval`,{
       method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body,
-      signal:AbortSignal.any([signal,AbortSignal.timeout(95000)])
+      // Withdraw the request if the worker stops: an approval could no longer be used.
+      signal:AbortSignal.any([signal,peer.closedSignal,AbortSignal.timeout(95000)])
     });
     if(!response.ok)return {approved:false};
     const result=await response.json();
@@ -155,11 +156,11 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
     if(!era && versionMeta(msg.params)!==undefined){
       if(!checkModern(id,msg.params))return;
       era='modern';
-      try{await ensureDownstream();}catch{
-        if(abort?.signal.aborted)return;
-        return error(id,-32000,'MCP downstream unavailable.');
-      }
+      if(method!=='tools/call')try{await ensureDownstream();}catch{return error(id,-32000,'MCP downstream unavailable.');}
     }
+    // Every call waits for the worker's startup checks, even if another request started them.
+    // If they fail, the worker is closed, and the guard below refuses the call and logs it.
+    if(method==='tools/call'&&era)await ensureDownstream().catch(()=>{});
     if(abort?.signal.aborted)return;
     if(!era)return error(id,-32002,'Initialize or send a versioned modern request first.');
     if(era==='legacy' && !initialized)return error(id,-32002,'Legacy MCP session not initialized.');
@@ -184,6 +185,7 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
         agentId:'mcp-client',runId,tool,args:safeArgs,store,workspaceRoot,
         source:'mcp-stdio',recordStart:true,signal:abort.signal,
         requestApproval:req=>requestApproval(req,{signal:abort.signal}),
+        workerClosed:()=>peer.closed,
         execute:async fixedArgs=>{
           if(abort.signal.aborted)throw Error('MCP call cancelled.');
           let response;
@@ -213,6 +215,7 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
     // The call may have run by now, so a problem with the reply must not become a refusal.
     if(checked.error instanceof PublicError)console.error('MCP result not recorded:',checked.error.cause?.message);
     if(abort.signal.aborted)return;
+    if(checked.event.ruleId==='MCP_WORKER_CLOSED')return answer(id,toolFailure('The notes worker has stopped, so this call was not run. Restart the gateway to use it again.'));
     if(checked.event.decision==='block')return answer(id,toolFailure(`Denied: ${checked.event.ruleId}`));
     if(checked.event.ruleId==='MCP_OUTCOME_UNKNOWN')return answer(id,toolFailure('Outcome unknown: the call may have been sent, but its result could not be confirmed. It may have taken effect; check before trying again.'));
     if(checked.event.outcome==='error')return answer(id,toolFailure('Downstream MCP tool failed; see local audit.'));

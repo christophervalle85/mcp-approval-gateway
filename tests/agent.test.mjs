@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditStore } from '../src/audit.mjs';
 import { runAgent, createOllamaClient } from '../src/agent.mjs';
+import { PublicError } from '../src/monitor.mjs';
 
 async function fixture(fn) {
   const root = mkdtempSync(join(tmpdir(), 'blackbox-agent-'));
@@ -62,6 +64,43 @@ test('malformed model arguments fail closed and are logged', () => fixture(async
     : { role: 'assistant', content: 'Denied.' } });
   assert.equal(result.events[0].decision, 'block');
   assert.equal(result.events[0].ruleId, 'INVALID_INPUT');
+}));
+
+test('a model call whose path is not text is blocked, logged and answered, and the run goes on', () => fixture(async ({ workspaceRoot, store }) => {
+  let step = 0;
+  const result = await runAgent({ prompt: 'read', store, workspaceRoot, chat: async () => (++step === 1)
+    ? { role: 'assistant', tool_calls: [toolCall('read_file', '{"path":{"toString":1,"valueOf":1}}')] }
+    : { role: 'assistant', content: 'Denied.' } });
+  assert.equal(result.answer, 'Denied.');
+  assert.deepEqual(store.list().map(e => [e.ruleId, e.outcome, e.input]), [['DENY_PATH_ESCAPE', 'blocked', 'path: <not text>']]);
+}));
+
+test('a model call whose tool name is not text is blocked, logged and answered, and the run goes on', () => fixture(async ({ workspaceRoot, store }) => {
+  let step = 0;
+  const result = await runAgent({ prompt: 'read', store, workspaceRoot, chat: async () => (++step === 1)
+    ? { role: 'assistant', tool_calls: [toolCall(JSON.parse('{"toString":1,"valueOf":1}'), {})] }
+    : { role: 'assistant', content: 'Denied.' } });
+  assert.equal(result.answer, 'Denied.');
+  assert.deepEqual(store.list().map(e => [e.tool, e.ruleId, e.outcome]), [['(invalid tool)', 'DENY_UNKNOWN_TOOL', 'blocked']]);
+}));
+
+test('a note that is created but not fully written stops the run with an unknown outcome', () => fixture(async ({ root, workspaceRoot, store }) => {
+  const write = fs.writeFileSync;
+  fs.writeFileSync = (target, text, ...rest) => {
+    if (typeof target !== 'number') return write(target, text, ...rest);
+    write(target, text.slice(0, 4));
+    throw new Error(`disk full: ${root}`);
+  };
+  syncBuiltinESMExports();
+  let chats = 0;
+  try {
+    await assert.rejects(runAgent({ prompt: 'save', store, workspaceRoot, approvalQueue: { wait: async () => ({ approved: true }) },
+      chat: async () => { chats++; return { role: 'assistant', tool_calls: [toolCall('write_note', { path: 'partial.txt', content: 'full text' })] }; } }),
+    error => error instanceof PublicError && /may be empty or incomplete/.test(error.message) && !error.message.includes(root));
+  } finally { fs.writeFileSync = write; syncBuiltinESMExports(); }
+  assert.equal(chats, 1);
+  assert.equal(readFileSync(join(workspaceRoot, 'partial.txt'), 'utf8'), 'full');
+  assert.deepEqual(store.list().map(e => [e.ruleId, e.outcome]), [['MCP_OUTCOME_UNKNOWN', 'error'], ['REQUIRE_NOTE_APPROVAL', 'pending']]);
 }));
 
 test('caps number of model-directed tool calls without executing overflow', () => fixture(async ({ workspaceRoot, store }) => {

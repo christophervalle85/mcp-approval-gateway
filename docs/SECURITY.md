@@ -8,13 +8,17 @@
 
 ## Audit logging
 
-Events are written to `data/audit.jsonl`; no file contents or full URL query strings are intentionally logged. Only abbreviated tool names, argument summaries, policy decisions and result summaries are stored. Pattern-based redaction is best-effort; **never run on real secrets or untrusted production inputs**. Storage is local and not encrypted. Since v0.6, keyed checksums show edits to the log, but a program running under the same user account could read the key.
+Events are written to `data/audit.jsonl`; no file contents or full URL query strings are intentionally logged. Only abbreviated tool names, argument summaries, policy decisions and result summaries are stored. A path or method that is not text is recorded under a fixed label, never as its contents. Pattern-based redaction is best-effort; **never run on real secrets or untrusted production inputs**. Storage is local and not encrypted. Since v0.6, keyed checksums show edits to the log, but a program running under the same user account could read the key. A valid unfinished record is completed when the log is next opened. Anything else at that path, including a link whose target is missing, stops the log from being used until that is resolved.
 
 ## Human approval boundaries (v0.3)
 
 An operation is never executed merely because the agent requests approval. The guard logs a `review` event, pauses for a unique approval ID, and executes only the **already-evaluated, immutable filename and content** after an explicit one-time local decision. The approval expires after 90 seconds, or is denied on shutdown/error/missing approval service. The audit log is checked again after approval, and the note is not created if that check fails. The review request and its resolution are separate audit records with the same `approvalId`. Approval only applies to a new, small, top-level `.txt` note. No shell, arbitrary paths, `.env`, network egress, or file overwrite permission is granted. Writes are opened with `O_EXCL | O_NOFOLLOW` and mode `0600`.
 
 Pending approval payloads are **in volatile memory**, including the proposed note content. The local GET `/api/approvals` exposes that content to the person reviewing it; the JSONL audit records retain only a filename summary. Approval status is not durable across process restarts; orphaned `review` log records may remain after a crash or a failed log check and are historical, not active requests. An `ALLOW` audit record means a policy or approval permitted attempted execution; always inspect `outcome` to confirm whether it actually succeeded. If an action was started but its result can't be recorded, the caller is told that the outcome is unknown and the guard tries to log `MCP_OUTCOME_UNKNOWN`. If that can't be written either, the log may show only the earlier pending record, or nothing for a read by the dashboard agent. A record that was interrupted can still be completed when the log is next opened. Check whether the action happened before trying it again.
+
+The outcome is also reported as unknown when a note's file is created but writing it fails. The file is not deleted, so it may be empty or incomplete. A file that already existed is an ordinary failure, because nothing was created.
+
+Through the MCP gateway, nobody is asked to approve a note once the notes worker has stopped. The call is refused and recorded as `MCP_WORKER_CLOSED`, and a request that was already waiting is withdrawn. See [MCP_GATEWAY.md](MCP_GATEWAY.md).
 
 This single-user localhost prototype has no user login or operator authentication. Same-origin JSON checks and loopback binding are not a secure substitute for authenticated approvals in a deployed product.
 
