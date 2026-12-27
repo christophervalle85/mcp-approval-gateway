@@ -181,6 +181,40 @@ test('MCP reports an unknown outcome when the reply to a completed write is lost
   assert.equal(controller.store.list()[0].ruleId,'MCP_OUTCOME_UNKNOWN');
 },{preload:writeRequest("await send(); throw new Error('reply lost');")}));
 
+// Each write gets the next reply in place of the real one. The note itself is written.
+const UNREADABLE=[null,'ok',[],{},{content:'saved'},{content:null,isError:true},{content:[null]},{content:[{text:'saved'}]},
+  {content:[{type:'text'}]},{content:[{type:'text',text:5}]},{content:[{type:'text',text:null}],isError:true},
+  {content:[],isError:null},{content:[],isError:'false'},{content:[],isError:1}];
+test('MCP reports an unknown outcome when the reply to a write cannot be read',()=>fixture(async({client,controller,workspaceRoot})=>{
+  await client.initialize();
+  for(const [index,reply] of UNREADABLE.entries()){
+    const path=`note-${index}.txt`, label=JSON.stringify(reply);
+    const call=client.request('tools/call',{name:'write_note',arguments:{path,content:'text'}});
+    controller.approvalQueue.finish((await waitForApproval(controller)).id,true);
+    const {result}=await call.p;
+    assert.equal(result.isError,true,label);
+    assert.equal(result.content[0].text,UNKNOWN,label);
+    assert.deepEqual(latest(controller,1),[['file.write','MCP_OUTCOME_UNKNOWN','error']],label);
+    assert.equal(existsSync(join(workspaceRoot,path)),true,label);
+  }
+},{preload:writeRequest(`await send(); const replies=${JSON.stringify(UNREADABLE)};
+  return replies[globalThis.sent=(globalThis.sent??-1)+1];`)}));
+
+test('MCP keeps a clear failure of a write, and an unreadable reply to a read, as plain failures',()=>fixture(async({client,controller})=>{
+  const failed=await approveWrite(client,controller);
+  assert.equal(failed.content[0].text,'Downstream MCP tool failed; see local audit.');
+  assert.deepEqual(latest(controller,1),[['file.write','APPROVAL_GRANTED','error']]);
+  const read=await client.request('tools/call',{name:'read_note',arguments:{path:'notes.txt'}}).p;
+  assert.equal(read.result.content[0].text,'Downstream MCP tool failed; see local audit.');
+  assert.deepEqual(latest(controller,1),[['file.read','ALLOW_WORKSPACE_READ','error']]);
+},{preload:`import { McpPeer } from ${JSON.stringify(pathToFileURL(join(project,'src/mcp-wire.mjs')).href)};
+const request=McpPeer.prototype.request;
+McpPeer.prototype.request=async function(method,params,options){
+  if(params?.name==='write_note')return {content:[{type:'text',text:'no'}],isError:true};
+  if(params?.name==='read_note')return {content:[null]};
+  return request.call(this,method,params,options);
+};`}));
+
 test('MCP reports a plain failure, not an unknown outcome, when a write was never sent',()=>fixture(async({client,controller,workspaceRoot})=>{
   const result=await approveWrite(client,controller);
   assert.equal(result.isError,true);

@@ -158,7 +158,7 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
       event.ruleId = 'MCP_OUTCOME_UNKNOWN';
       event.reason = signal?.aborted
         ? 'The client cancelled after execution began. Side effects may have already occurred.'
-        : 'Native or downstream acknowledgement was lost after dispatch, or a write stopped part-way; side effects may already have occurred.';
+        : 'Native or downstream acknowledgement was lost or could not be read after dispatch, or a write stopped part-way; side effects may already have occurred.';
       event.summary = signal?.aborted
         ? 'Downstream was cancelled; execution outcome is uncertain, not safely rolled back.'
         : 'The action failed or timed out after it started; write outcome unknown, not safely rolled back.';
