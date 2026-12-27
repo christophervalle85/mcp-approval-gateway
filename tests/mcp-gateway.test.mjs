@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { linkSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createBlackBoxServer } from '../src/server.mjs';
@@ -11,7 +12,7 @@ import { readJsonLines, sendJsonLine, McpPeer } from '../src/mcp-wire.mjs';
 const project = resolve(import.meta.dirname,'..');
 const gateway = join(project,'src/mcp-gateway.mjs');
 
-async function fixture(fn,{dashboard=true}={}) {
+async function fixture(fn,{dashboard=true,preload}={}) {
   const root=mkdtempSync(join(tmpdir(),'bb-mcp-'));
   const workspaceRoot=join(root,'workspace');mkdirSync(workspaceRoot);
   writeFileSync(join(workspaceRoot,'notes.txt'),'MCP integration test content');
@@ -19,7 +20,8 @@ async function fixture(fn,{dashboard=true}={}) {
   const controller=createBlackBoxServer({dataFile,workspaceRoot,agentClient:{status:async()=>({reachable:false})}});
   if(dashboard){controller.server.listen(0,'127.0.0.1'); await once(controller.server,'listening');}
   const port=dashboard?controller.server.address().port:1;
-  const child=spawn(process.execPath,[gateway],{
+  if(preload)writeFileSync(join(root,'preload.mjs'),preload);
+  const child=spawn(process.execPath,[...(preload?['--import',pathToFileURL(join(root,'preload.mjs')).href]:[]),gateway],{
     cwd:project,env:{...process.env,MCP_WORKSPACE_ROOT:workspaceRoot,MCP_AUDIT_FILE:dataFile,MCP_TOKEN_FILE:controller.tokenFile,MCP_CONTROLLER_PORT:String(port)},
     stdio:['pipe','pipe','pipe']
   });
@@ -131,6 +133,61 @@ test('MCP refuses an approved write if the audit log changed while it waited',()
   assert.equal(reply.result.content[0].text,'MCP gateway unavailable; request not authorized.');
   assert.equal(existsSync(join(workspaceRoot,'late.txt')),false);
 }));
+
+const UNKNOWN='Outcome unknown: the call may have been sent, but its result could not be confirmed. It may have taken effect; check before trying again.';
+// Loaded into the gateway process: results can't be recorded, requests still can.
+const resultsNotRecorded=`import { AuditStore } from ${JSON.stringify(pathToFileURL(join(project,'src/audit.mjs')).href)};
+const add=AuditStore.prototype.add;
+AuditStore.prototype.add=function(event){ if(event.outcome!=='pending')throw new Error('disk full'); return add.call(this,event); };`;
+
+test('MCP reports an unknown outcome when a completed call cannot be recorded',()=>fixture(async({client,child,controller,workspaceRoot})=>{
+  let printed='';child.stderr.on('data',chunk=>{printed+=chunk;});
+  await client.initialize();
+  const call=client.request('tools/call',{name:'write_note',arguments:{path:'late.txt',content:'written'}});
+  controller.approvalQueue.finish((await waitForApproval(controller)).id,true);
+  const write=await call.p;
+  assert.equal(readFileSync(join(workspaceRoot,'late.txt'),'utf8'),'written');
+  const read=await client.request('tools/call',{name:'read_note',arguments:{path:'notes.txt'}}).p;
+  for(const reply of [write,read]) {
+    assert.equal(reply.result.isError,true);
+    assert.equal(reply.result.content[0].text,UNKNOWN);
+  }
+  const causes=()=>printed.split('\n').filter(line=>line==='MCP result not recorded: disk full').length;
+  for(let i=0;i<100&&causes()<2;i++)await sleep(20);
+  assert.equal(causes(),2);
+},{preload:resultsNotRecorded}));
+
+// Loaded into the gateway process: replaces how a write is passed to the notes server.
+const writeRequest=body=>`import { McpPeer } from ${JSON.stringify(pathToFileURL(join(project,'src/mcp-wire.mjs')).href)};
+const request=McpPeer.prototype.request;
+McpPeer.prototype.request=async function(method,params,options){
+  const send=()=>request.call(this,method,params,options);
+  if(params?.name!=='write_note')return send();
+  ${body}
+};`;
+const approveWrite=async(client,controller)=>{
+  await client.initialize();
+  const call=client.request('tools/call',{name:'write_note',arguments:{path:'sent.txt',content:'text'}});
+  controller.approvalQueue.finish((await waitForApproval(controller)).id,true);
+  return (await call.p).result;
+};
+
+test('MCP reports an unknown outcome when the reply to a completed write is lost',()=>fixture(async({client,controller,workspaceRoot})=>{
+  const result=await approveWrite(client,controller);
+  assert.equal(result.isError,true);
+  assert.equal(result.content[0].text,UNKNOWN);
+  assert.equal(readFileSync(join(workspaceRoot,'sent.txt'),'utf8'),'text');
+  assert.equal(controller.store.list()[0].ruleId,'MCP_OUTCOME_UNKNOWN');
+},{preload:writeRequest("await send(); throw new Error('reply lost');")}));
+
+test('MCP reports a plain failure, not an unknown outcome, when a write was never sent',()=>fixture(async({client,controller,workspaceRoot})=>{
+  const result=await approveWrite(client,controller);
+  assert.equal(result.isError,true);
+  assert.equal(result.content[0].text,'Downstream MCP tool failed; see local audit.');
+  const [latest]=controller.store.list();
+  assert.deepEqual([latest.ruleId,latest.outcome],['APPROVAL_GRANTED','error']);
+  assert.equal(existsSync(join(workspaceRoot,'sent.txt')),false);
+},{preload:writeRequest('this.close(); return send();')}));
 
 test('MCP gate fails closed if approval controller is offline',()=>fixture(async({client,workspaceRoot})=>{
   await client.initialize();

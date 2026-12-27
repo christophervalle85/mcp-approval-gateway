@@ -81,9 +81,11 @@ export class McpPeer {
   }
 
   request(method, params = {}, { signal } = {}) {
-    if (this.closed) return Promise.reject(new Error('Downstream unavailable.'));
-    if (this.pending.size >= 8) return Promise.reject(new Error('Too many downstream calls.'));
-    if (signal?.aborted) return Promise.reject(new Error('MCP request cancelled.'));
+    // Nothing has been sent in these cases, so the caller can report a plain failure.
+    const notSent = message => Promise.reject(Object.assign(new Error(message), { notSent: true }));
+    if (this.closed) return notSent('Downstream unavailable.');
+    if (this.pending.size >= 8) return notSent('Too many downstream calls.');
+    if (signal?.aborted) return notSent('MCP request cancelled.');
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const cancel = () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditStore } from '../src/audit.mjs';
@@ -111,4 +111,66 @@ test('cancel while adapter executes classifies a possibly committed write as UNK
   store.verify();
   const audit=readFileSync(store.filename,'utf8');
   assert.doesNotMatch(audit,/SYNTHETIC_CANCEL_CONTENT|Tool succeeded\./);
+}));
+
+const approvedNote = (store, workspaceRoot, execute) => guardedToolCall({
+  store, workspaceRoot, agentId:'test', runId:'record-failure',
+  tool:'file.write', args:{path:'saved.txt',content:'note'},
+  requestApproval:async()=>({approved:true}), execute
+});
+const saveNote = workspaceRoot => async () => {
+  writeFileSync(join(workspaceRoot,'saved.txt'),'note');
+  return {value:'saved',summary:'Tool succeeded.'};
+};
+
+test('one failed attempt to record a completed write is logged as UNKNOWN, never as failed', async () => fixture(async ({ store, workspaceRoot }) => {
+  const add = store.add.bind(store);
+  const ids = [];
+  store.add = event => { ids.push(event.id); if (ids.length === 2) throw new Error('record failed once'); return add(event); };
+  const { event, result, error } = await approvedNote(store, workspaceRoot, saveNote(workspaceRoot));
+  assert.equal(existsSync(join(workspaceRoot,'saved.txt')),true);
+  assert.equal(result,null);
+  assert.equal(event.outcome,'error');
+  assert.equal(event.ruleId,'MCP_OUTCOME_UNKNOWN');
+  assert.equal(error.cause.message,'record failed once');
+  store.verify();
+  assert.deepEqual(store.list().map(item=>[item.ruleId,item.outcome]),
+    [['MCP_OUTCOME_UNKNOWN','error'],['REQUIRE_NOTE_APPROVAL','pending']]);
+  assert.doesNotMatch(readFileSync(store.filename,'utf8'),/Execution failed|record failed once/);
+  assert.equal(new Set(ids).size,3);
+  assert.equal(store.activity().length,1);
+}));
+
+test('a completed write that cannot be recorded at all is returned as UNKNOWN, without log details', async () => fixture(async ({ store, root, workspaceRoot }) => {
+  const { event, result, error } = await approvedNote(store, workspaceRoot, async () => {
+    linkSync(store.filename,join(root,'second-name.jsonl'));
+    return saveNote(workspaceRoot)();
+  });
+  assert.equal(existsSync(join(workspaceRoot,'saved.txt')),true);
+  assert.equal(result,null);
+  assert.equal(event.outcome,'error');
+  assert.equal(event.ruleId,'MCP_OUTCOME_UNKNOWN');
+  assert.ok(error.cause.message.includes(root));
+  assert.ok(!error.message.includes(root));
+  assert.ok(!JSON.stringify(event).includes(root));
+}));
+
+test('a tool error that cannot be recorded is returned as UNKNOWN', async () => fixture(async ({ store, root, workspaceRoot }) => {
+  const { event, result } = await approvedNote(store, workspaceRoot, async () => {
+    linkSync(store.filename,join(root,'second-name.jsonl'));
+    throw new Error('tool failed');
+  });
+  assert.equal(result,null);
+  assert.equal(event.ruleId,'MCP_OUTCOME_UNKNOWN');
+}));
+
+test('a record interrupted after dispatch is completed on restart and never contradicted', async () => fixture(async ({ store, workspaceRoot }) => {
+  const { event } = await approvedNote(store, workspaceRoot, async () => {
+    store.fault = stage => { if (stage === 'audit') throw new Error('interrupted'); };
+    return saveNote(workspaceRoot)();
+  });
+  assert.equal(event.ruleId,'MCP_OUTCOME_UNKNOWN');
+  const reopened = new AuditStore(store.filename);
+  assert.deepEqual(reopened.list().map(item=>[item.ruleId,item.outcome]),
+    [['APPROVAL_GRANTED','success'],['REQUIRE_NOTE_APPROVAL','pending']]);
 }));

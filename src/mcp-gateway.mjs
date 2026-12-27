@@ -12,7 +12,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { AuditStore } from './audit.mjs';
-import { guardedToolCall } from './monitor.mjs';
+import { guardedToolCall, PublicError } from './monitor.mjs';
 import { McpPeer, readJsonLines, sendJsonLine } from './mcp-wire.mjs';
 import { downstreamLaunch } from './sandbox.mjs';
 import { chooseGatewayLaunch } from './mcp-experimental-launch.mjs';
@@ -176,10 +176,11 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
     if(era==='modern' && (msg.params.requestState!==undefined || msg.params.inputResponses!==undefined))return error(id,-32602,'Multi-round-trip MCP requests not supported.');
     const {name}=msg.params, args=msg.params.arguments;
     if(abort.signal.aborted)return;
+    let checked;
     try {
       const tool=Object.hasOwn(ALLOWED,name)?ALLOWED[name]:`mcp.unknown.${name.slice(0,40)}`;
       const safeArgs=validArgs(name,args)?structuredClone(args):{};
-      const checked=await guardedToolCall({
+      checked=await guardedToolCall({
         agentId:'mcp-client',runId,tool,args:safeArgs,store,workspaceRoot,
         source:'mcp-stdio',recordStart:true,signal:abort.signal,
         requestApproval:req=>requestApproval(req,{signal:abort.signal}),
@@ -191,7 +192,7 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
           }catch(error){
             // The write may have committed before the downstream transport
             // died or timed out. Never log that uncertainty as a known denial.
-            if(name==='write_note')error.outcomeUnknown=true;
+            if(name==='write_note'&&error.notSent!==true)error.outcomeUnknown=true;
             throw error;
           }
           if(!Array.isArray(response?.content)||response.isError) {
@@ -204,11 +205,18 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
           return {value:response,summary:`MCP tool ${name} executed; output omitted from audit.`};
         }
       });
-      if(abort.signal.aborted)return;
-      if(checked.event.decision==='block')return answer(id,toolFailure(`Denied: ${checked.event.ruleId}`));
-      if(checked.event.outcome==='error')return answer(id,toolFailure('Downstream MCP tool failed; see local audit.'));
-      return answer(id,checked.result);
-    }catch {if(!abort.signal.aborted)answer(id,toolFailure('MCP gateway unavailable; request not authorized.'));}
+    }catch(error) {
+      console.error('MCP call not run:',error.cause?.message??error.message);
+      if(!abort.signal.aborted)answer(id,toolFailure('MCP gateway unavailable; request not authorized.'));
+      return;
+    }
+    // The call may have run by now, so a problem with the reply must not become a refusal.
+    if(checked.error instanceof PublicError)console.error('MCP result not recorded:',checked.error.cause?.message);
+    if(abort.signal.aborted)return;
+    if(checked.event.decision==='block')return answer(id,toolFailure(`Denied: ${checked.event.ruleId}`));
+    if(checked.event.ruleId==='MCP_OUTCOME_UNKNOWN')return answer(id,toolFailure('Outcome unknown: the call may have been sent, but its result could not be confirmed. It may have taken effect; check before trying again.'));
+    if(checked.event.outcome==='error')return answer(id,toolFailure('Downstream MCP tool failed; see local audit.'));
+    return answer(id,checked.result);
   }
 
   const unlisten=readJsonLines(input,{

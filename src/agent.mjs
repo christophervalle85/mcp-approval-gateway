@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { guardedToolCall } from './monitor.mjs';
+import { guardedToolCall, PublicError } from './monitor.mjs';
 import { createDemoAdapters } from './tools.mjs';
 
 export const DEFAULT_MODEL = process.env.OLLAMA_MODEL || 'qwen3:4b-instruct';
@@ -132,9 +132,11 @@ export async function runAgent({ prompt, store, workspaceRoot, chat, model = DEF
   const events = [];
   let lastAnswer = '';
   for (let turn = 0; turn < maxTurns; turn++) {
-    const message = await chat({ messages, tools: AGENT_TOOLS });
+    let message;
+    try { message = await chat({ messages, tools: AGENT_TOOLS }); }
+    catch (cause) { throw new PublicError(cause.message, { cause }); }
     if (!message || message.role !== 'assistant' || (message.tool_calls != null && !Array.isArray(message.tool_calls))) {
-      throw new Error('Model returned an invalid assistant message.');
+      throw new PublicError('Model returned an invalid assistant message.');
     }
     const calls = message.tool_calls ?? [];
     lastAnswer = bounded(message.content);
@@ -148,11 +150,13 @@ export async function runAgent({ prompt, store, workspaceRoot, chat, model = DEF
       const requested = typeof call?.function?.name === 'string' ? call.function.name.slice(0, 100) : '(invalid tool)';
       const tool = Object.hasOwn(toolNames, requested) ? toolNames[requested] : requested;
       const args = parseArguments(call?.function?.arguments);
-      const { event, result } = await guardedToolCall({
+      const { event, result, error } = await guardedToolCall({
         agentId: 'ollama-agent-01', runId, tool, args, store, workspaceRoot, source: 'ollama',
         execute: adapters[tool] ?? (async () => { throw new Error('Unregistered adapter'); }),
         requestApproval: approvalQueue ? request => approvalQueue.wait(request) : undefined
       });
+      // Stop here: the model must not carry on, or retry, after an action that may have happened.
+      if (event.ruleId === 'MCP_OUTCOME_UNKNOWN') throw error;
       events.push(event);
       const content = event.decision === 'block'
         ? { decision: 'blocked', rule: event.ruleId, reason: event.reason }

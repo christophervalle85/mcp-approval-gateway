@@ -85,6 +85,7 @@ Start the **dashboard first** so it can generate its ephemeral token. The token 
 5. **Process boundaries**: The gateway uses `spawn(process.execPath, [...], { shell:false })` to launch **only the bundled downstream**. The child receives a restricted environment that excludes the approval bearer token and other inherited secrets.
 6. **Protocol limits**: 16 KiB inbound JSON-RPC message bound, 64 KiB outbound downstream request bound, 128 KiB downstream response bound, max eight in-flight calls, 12-second downstream deadline, and a 90-second approval deadline. Incoming frames must be valid UTF-8 (malformed byte sequences are rejected). Oversized frames and unexpected server-initiated requests close the downstream connection.
 7. **Cancellation**: If the host cancels before forwarding, the approval request aborts and the callback is never invoked. Once forwarded, cancellation terminates the downstream process, but **cannot guarantee rollback** of a side effect that already happened. The audit records `MCP_OUTCOME_UNKNOWN` for a post-forward cancellation; do not interpret it as a prevented write.
+8. **Unknown outcomes**: If the result of a forwarded write is lost, or the result of any forwarded call can't be recorded in the audit log, the client gets an error saying the outcome is unknown, not that the call was refused or failed. The reason for a recording failure is printed to the gateway's standard error. Check whether the note exists before trying again.
 
 ## Known limitations (important)
 
