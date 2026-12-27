@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, unlinkSync, chmodSync, symlinkSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, unlinkSync, chmodSync, symlinkSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditStore } from '../src/audit.mjs';
@@ -63,6 +63,14 @@ test('symlinked audit log is rejected before key or log creation',()=>fixture(({
   const elsewhere=join(dir,'other');writeFileSync(elsewhere,'');symlinkSync(elsewhere,file);
   assert.throws(()=>new AuditStore(file),/Unsafe audit storage path/);
 }));
+
+test('a link to a missing file at any audit path is rejected before anything is created',()=>{
+  for(const suffix of ['','.mac.jsonl','.hmac.key','.anchor.json','.pending.json'])fixture(({dir,file})=>{
+    symlinkSync(join(dir,'missing'),file+suffix);
+    assert.throws(()=>new AuditStore(file),/Unsafe audit storage path/,suffix);
+    assert.deepEqual(readdirSync(dir),['audit.jsonl'+suffix]);
+  });
+});
 
 test('different store instances serialize writes rather than overwriting chain head',()=>fixture(({file})=>{
   const a=new AuditStore(file),b=new AuditStore(file);

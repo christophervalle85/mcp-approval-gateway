@@ -5,22 +5,24 @@
  * remains fail-closed. Requires caller's cross-process directory lock.
  */
 import {
-  constants, existsSync, lstatSync, readFileSync, openSync, closeSync,
+  constants, lstatSync, readFileSync, openSync, closeSync,
   ftruncateSync, fsyncSync, unlinkSync
 } from 'node:fs';
 import { dirname } from 'node:path';
 
 const ZERO='0'.repeat(64);
+/** What is at this path, or undefined. A link counts as itself, even if its target is missing. */
+export function entryAt(path){return lstatSync(path,{throwIfNoEntry:false});}
 function secure(path) {
-  if(!existsSync(path))return;
-  const stat=lstatSync(path);
+  const stat=entryAt(path);
+  if(!stat)return;
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1)throw Error('Unsafe audit journal path: '+path);
 }
 function syncDir(path) {
   const fd=openSync(dirname(path),constants.O_RDONLY);
   try{fsyncSync(fd);}finally{closeSync(fd);}
 }
-function content(path){secure(path);return existsSync(path)?readFileSync(path,'utf8'):'';}
+function content(path){secure(path);return entryAt(path)?readFileSync(path,'utf8'):'';}
 function examine(file,priorCount,expectedLine) {
   const text=content(file);
   const parts=text.split('\n');
@@ -43,7 +45,7 @@ function replay(file,prepared,expectedLine,appendDurable) {
 export function finishPending(store,{sign,safeEqual,appendDurable,writeAtomic}){
   const file=store.pendingFile;
   secure(file);
-  if(!existsSync(file))return false;
+  if(!entryAt(file))return false;
   let tx;
   try{tx=JSON.parse(content(file));}catch{throw Error('RECOVERY REQUIRED: invalid audit journal.');}
   if(tx?.version!==1||!Number.isSafeInteger(tx.seq)||tx.seq<1||typeof tx.raw!=='string'||
@@ -84,7 +86,7 @@ export function finishPending(store,{sign,safeEqual,appendDurable,writeAtomic}){
 }
 export function appendJournaled(store,{raw,seq,prev,mac,appendDurable,writeAtomic,fault}){
   secure(store.pendingFile);
-  if(existsSync(store.pendingFile))throw Error('RECOVERY REQUIRED: unresolved prior journal.');
+  if(entryAt(store.pendingFile))throw Error('RECOVERY REQUIRED: unresolved prior journal.');
   writeAtomic(store.pendingFile,JSON.stringify({version:1,seq,prev,mac,raw})+'\n');
   fault?.('pending');
   appendDurable(store.filename,raw);

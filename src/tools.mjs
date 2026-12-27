@@ -1,5 +1,6 @@
 import { openSync, writeFileSync, closeSync, constants } from 'node:fs';
 import { basename } from 'node:path';
+import { PublicError } from './monitor.mjs';
 import { readWorkspaceFile, resolveWorkspaceFile } from './policy.mjs';
 
 export function createDemoAdapters(workspaceRoot) {
@@ -15,8 +16,14 @@ export function createDemoAdapters(workspaceRoot) {
         throw new Error('Note path no longer satisfies the security policy.');
       }
       const fd = openSync(check.candidate, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
-      try { writeFileSync(fd, args.content, 'utf8'); }
-      finally { closeSync(fd); }
+      // The file exists from here on, so a failure is not the same as nothing having happened.
+      try {
+        try { writeFileSync(fd, args.content, 'utf8'); }
+        finally { closeSync(fd); }
+      } catch (cause) {
+        throw Object.assign(new PublicError('The note file was created, but writing it failed. It may be empty or incomplete; check it before trying again.', { cause }),
+          { outcomeUnknown: true });
+      }
       return { value: { filename: args.path, bytes: Buffer.byteLength(args.content, 'utf8') },
         summary: `Created a new note: ${basename(check.candidate)}`, simulated: false };
     },
