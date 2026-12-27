@@ -4,6 +4,8 @@ A local gateway that sits between an AI agent and its tools. It checks each tool
 
 [![CI](https://github.com/christophervalle85/mcp-approval-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/christophervalle85/mcp-approval-gateway/actions/workflows/ci.yml)
 
+![The dashboard with one request waiting for approval. It shows the file name and exact content, with Deny and Approve buttons. Below are requests that were blocked, such as reading .env and running a shell command.](docs/images/dashboard.png)
+
 ## Try it
 
 You need [Node.js](https://nodejs.org) 22 or newer. There is nothing else to install and no account or API key.
