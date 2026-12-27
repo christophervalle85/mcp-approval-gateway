@@ -8,6 +8,7 @@ import { AuditStore } from './audit.mjs';
 import { POLICIES } from './policy.mjs';
 import { runDemo } from './demo.mjs';
 import { createOllamaClient, runAgent } from './agent.mjs';
+import { PublicError } from './monitor.mjs';
 import { ApprovalQueue } from './approvals.mjs';
 import { createAuditedMacTransferController } from './macos-transfer-controller.mjs';
 
@@ -304,6 +305,8 @@ export function createBlackBoxServer({ dataFile = join(root, 'data', 'audit.json
         const result = await runAgent({ prompt: body.prompt, store, workspaceRoot, chat: args => agentClient.chat(args), model: agentClient.model, approvalQueue });
         return sendJson(res, 200, result);
       } catch (error) {
+        console.error('Agent run failed:', error.cause?.message ?? error.message);
+        if (!(error instanceof PublicError)) return sendJson(res, 502, { error: 'Agent run stopped by a local error, such as an audit log problem. Earlier actions in this run may have completed.' });
         const unavailable = /Cannot reach Ollama|model .* unavailable|Ollama timed out/i.test(error.message);
         return sendJson(res, unavailable ? 503 : 502, { error: error.message });
       } finally { activeAgent = false; }

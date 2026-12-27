@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { evaluatePolicy } from './policy.mjs';
 
+/** An error whose message may be returned to a caller. Others, such as audit log errors, can contain local paths. */
+export class PublicError extends Error {}
+
 const riskScore = { low: 10, medium: 45, high: 75, critical: 95 };
 
 export function redact(text) {
@@ -109,9 +112,10 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     // Keep this outside the try below: the action has not run, so a failure here
     // must not be recorded as a failed execution. Use a fixed message for callers.
     try { store.verify(); }
-    catch (cause) { throw new Error('Audit log check failed after approval; the approved action was not run.', { cause }); }
+    catch (cause) { throw new PublicError('Audit log check failed after approval; the approved action was not run.', { cause }); }
   }
 
+  let returned;
   try {
     const result = await execute(reviewedArgs ?? args);
     // Completion and cancellation can race. Once dispatch began, a write
@@ -123,9 +127,7 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     );
     event.outcome = result?.simulated ? 'simulated' : 'success';
     event.summary = redact(result?.summary ?? 'Tool completed (output not recorded).');
-    event.durationMs = Math.round((performance.now() - start) * 10) / 10;
-    store.add(event);
-    return { event, result: result?.value };
+    returned = { event, result: result?.value };
   } catch (error) {
     event.outcome = 'error';
     if (signal?.aborted || error?.outcomeUnknown === true) {
@@ -139,8 +141,23 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     } else {
       event.summary = 'Execution failed; raw error details withheld from audit storage.';
     }
-    event.durationMs = Math.round((performance.now() - start) * 10) / 10;
-    store.add(event);
-    return { event, result: null, error };
+    returned = { event, result: null, error };
   }
+  event.durationMs = Math.round((performance.now() - start) * 10) / 10;
+  try { store.add(event); }
+  catch (cause) {
+    // The action was already dispatched, so this must not look like a refusal
+    // or a failed action. The first record may exist, so this one has its own ID.
+    const unknown = {
+      ...event, id: randomUUID(), timestamp: new Date().toISOString(),
+      outcome: 'error', ruleId: 'MCP_OUTCOME_UNKNOWN',
+      reason: 'The result could not be recorded after execution began. Side effects may have already occurred.',
+      summary: 'Recording the result failed; execution outcome unknown, not safely rolled back.'
+    };
+    try { store.add(unknown); } catch { /* The caller still gets the unknown outcome below. */ }
+    return { event: unknown, result: null, error: new PublicError(
+      'The action was started, but its result could not be recorded. It may have taken effect; check before trying again.', { cause }
+    ) };
+  }
+  return returned;
 }

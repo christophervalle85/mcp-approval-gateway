@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { ApprovalQueue } from '../src/approvals.mjs';
+import { createOllamaClient } from '../src/agent.mjs';
 import { AuditStore } from '../src/audit.mjs';
 import { guardedToolCall } from '../src/monitor.mjs';
 import { evaluatePolicy } from '../src/policy.mjs';
@@ -156,6 +157,73 @@ test('an agent run stopped by the check after approval reports no log details', 
     assert.deepEqual(await response.json(),{error:'Audit log check failed after approval; the approved action was not run.'});
     assert.equal(existsSync(join(ctx.workspaceRoot,'late.txt')),false);
   } finally { await new Promise(resolve=>server.close(resolve)); }
+}));
+
+const LOCAL_FAILURE='Agent run stopped by a local error, such as an audit log problem. Earlier actions in this run may have completed.';
+
+/** Ask a new server to run the agent once, and return the reply. */
+async function runOnce(ctx, agentClient, during=async()=>{}) {
+  const {server,store,approvalQueue}=createBlackBoxServer({dataFile:ctx.store.filename,workspaceRoot:ctx.workspaceRoot,agentClient});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const base=`http://127.0.0.1:${server.address().port}`;
+  try {
+    const run=fetch(base+'/api/agent/run',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({prompt:'Write note'})});
+    await during(approvalQueue,store);
+    const response=await run;
+    return {status:response.status,body:await response.json()};
+  } finally { await new Promise(resolve=>server.close(resolve)); }
+}
+const noteWriter=()=>{
+  const client={model:'mock:tools',chats:0,status:async()=>({ready:true,reachable:true,model:'mock:tools'}),
+    chat:async()=>{ client.chats++; return {role:'assistant',tool_calls:[{type:'function',function:{name:'write_note',arguments:{path:'late.txt',content:'note text'}}}]}; }};
+  return client;
+};
+
+for (const [ending,end] of [
+  ['denied',(queue,id)=>queue.finish(id,false)],
+  ['expired',(queue,id)=>eventually(()=>!queue.list().some(item=>item.id===id),5000)]
+]) test(`a request that is ${ending} while the log is unusable returns no log details`, () => fixture(async ctx => {
+  const reply=await runOnce(ctx,noteWriter(),async queue=>{
+    if (ending==='expired') queue.timeoutMs=1000;
+    const request=await eventually(()=>queue.list()[0]);
+    linkSync(ctx.store.filename,join(ctx.root,'second-name.jsonl'));
+    assert.throws(()=>ctx.store.verify(),error=>error.message.includes(ctx.root));
+    await end(queue,request.id);
+  });
+  assert.deepEqual(reply,{status:502,body:{error:LOCAL_FAILURE}});
+  assert.equal(existsSync(join(ctx.workspaceRoot,'late.txt')),false);
+}));
+
+test('an agent run whose write cannot be recorded stops and says the write may have happened', t => fixture(async ctx => {
+  const printed=t.mock.method(console,'error',()=>{});
+  const client=noteWriter(), note=join(ctx.workspaceRoot,'late.txt');
+  const reply=await runOnce(ctx,client,async (queue,store)=>{
+    const request=await eventually(()=>queue.list()[0]);
+    store.fault=()=>{ throw new Error('disk full'); };
+    queue.finish(request.id,true);
+  });
+  assert.equal(readFileSync(note,'utf8'),'note text');
+  assert.deepEqual(reply,{status:502,body:{error:'The action was started, but its result could not be recorded. It may have taken effect; check before trying again.'}});
+  assert.equal(client.chats,1);
+  assert.deepEqual(printed.mock.calls.map(call=>call.arguments),[['Agent run failed:','disk full']]);
+}));
+
+test('an agent run that loses its workspace returns no local path', () => fixture(async ctx => {
+  const client=noteWriter(), chat=client.chat;
+  client.chat=async()=>{ rmSync(ctx.workspaceRoot,{recursive:true}); return chat(); };
+  assert.deepEqual(await runOnce(ctx,client),{status:502,body:{error:LOCAL_FAILURE}});
+}));
+
+test('model errors still reach the caller unchanged', () => fixture(async ctx => {
+  const reply=body=>async()=>new Response(JSON.stringify(body),{status:200});
+  for (const [fetchImpl,status,error] of [
+    [async()=>{ throw new Error('connect ECONNREFUSED'); },503,'Cannot reach Ollama on localhost. Start Ollama and pull the configured model.'],
+    [async()=>{ throw Object.assign(new Error('late'),{name:'TimeoutError'}); },503,'Ollama timed out. Try a smaller model or increase hardware resources.'],
+    [async()=>new Response('',{status:404}),503,'Ollama model mock:tools is unavailable. Run: ollama pull mock:tools'],
+    [async()=>new Response('',{status:500}),502,'Ollama returned HTTP 500.'],
+    [reply({message:{role:'user'}}),502,'Ollama returned no valid assistant message.'],
+    [reply({message:{role:'assistant',tool_calls:'none'}}),502,'Model returned an invalid assistant message.']
+  ]) assert.deepEqual(await runOnce(ctx,createOllamaClient({model:'mock:tools',fetchImpl})),{status,body:{error}});
 }));
 
 test('HTTP approval round-trip pauses agent, rejects CSRF, and only resumes after approval', () => fixture(async ctx => {
