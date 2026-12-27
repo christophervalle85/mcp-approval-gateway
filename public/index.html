@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#f3f6f4">
   <title>Requests · MCP Approval Gateway</title>
   <link rel="icon" type="image/svg+xml" href="/showcase-mark.svg">
+  <link rel="preload" href="/manrope-regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/manrope-bold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -20,6 +22,7 @@
         <a href="#activity"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.1M3 10h.1M3 15h.1"/></svg>Activity</a>
         <a href="#rules"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.500l6.500 2.500v4.500c0 4-2.700 6.800-6.500 8-3.800-1.200-6.500-4-6.500-8V5z"/></svg>Rules</a>
         <a href="#try"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z"/></svg>Try it</a>
+        <a href="/showcase"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.500C8 4 5.500 3.700 3 4v11.500c2.500-.3 5 0 7 1.500 2-1.500 4.500-1.800 7-1.500V4c-2.500-.3-5 0-7 1.500zM10 5.500V17"/></svg>Case study</a>
       </nav>
       <div class="post">
         <button type="button" class="cat" id="cat" data-mood="still" aria-label="Wave to the cat"></button>
@@ -89,7 +92,7 @@
       <section data-view="rules" aria-label="Rules" hidden>
         <h1 tabindex="-1">Rules</h1>
         <p class="lead">What happens when an agent asks for something. These rules are fixed in the gateway’s code.</p>
-        <div id="rules"><p class="empty">Loading the rules…</p></div>
+        <div id="rule-list"><p class="empty">Loading the rules…</p></div>
         <div class="scope">
           <h2>What this protects</h2>
           <p>Only requests sent through this gateway are checked. It doesn’t watch the rest of this computer, isn’t a general proxy for other tools, and isn’t a production security boundary.</p>
@@ -133,7 +136,7 @@
         </section>
       </section>
 
-      <footer class="foot"><span class="mode">LOCAL MODE · v0.8</span><a href="/showcase">Read the case study</a></footer>
+      <footer class="foot" id="foot" hidden><span class="mode">LOCAL MODE · v0.8</span></footer>
     </main>
   </div>
 

@@ -27,7 +27,7 @@ test('every file the two pages use is served from this server with the right typ
       if (/\.m?js$/.test(name)) for (const [, path] of read(name).matchAll(/from '\.(\/[^']+)'/g)) wanted.add(path);
       if (name.endsWith('.css')) for (const [, path] of read(name).matchAll(/url\('([^']+)'\)/g)) wanted.add(path);
     }
-    for (const path of ['/dashboard-model.mjs', '/cat.mjs', '/base.css', '/gatekeeper-cat.png']) assert.ok(wanted.has(path), `${path} is used`);
+    for (const path of ['/dashboard-model.mjs', '/cat.mjs', '/menu.mjs', '/base.css', '/gatekeeper-cat.png']) assert.ok(wanted.has(path), `${path} is used`);
     for (const path of wanted) {
       const response = await fetch(base + path);
       assert.equal(response.status, 200, `GET ${path}`);
@@ -57,6 +57,7 @@ test('pages need no inline code, and text from outside is never parsed as HTML',
 test('the dashboard starts with no result on screen and four pages in the menu', () => {
   const html = read('index.html');
   assert.deepEqual([...html.matchAll(/<a href="#(\w+)"><svg/g)].map(([, view]) => view), ['requests', 'activity', 'rules', 'try']);
+  assert.match(html, /<a href="\/showcase"><svg/);
   // Until the first check answers, no page is visible and nothing reads as zero or verified.
   assert.equal([...html.matchAll(/<section data-view="\w+"[^>]*\shidden>/g)].length, 4);
   assert.match(html, /id="failed" hidden/);
@@ -117,5 +118,46 @@ test('the case study lists all six cases as links that work without JavaScript',
   assert.deepEqual([...list.matchAll(/href="\/showcase\?case=([\w-]+)&amp;step=1" data-case="([\w-]+)"/g)].map(([, a, b]) => [a, b]), SCENARIOS.map(({ id }) => [id, id]));
   for (const { title } of SCENARIOS) assert.ok(list.includes(`<b>${title}</b>`), title);
   assert.equal([...html.matchAll(/Step \d of \d/g)].length, 1);
-  assert.match(html, /href="\/"/);
+});
+
+test('the case study starts the waiting count, and the walkthrough itself asks for nothing', () => {
+  assert.match(read('showcase.js'), /^startCount\(\);$/m);
+  assert.doesNotMatch(read('showcase.js'), /\bfetch\b/);
+});
+
+test('the case study has one cat, and its links lead somewhere', () => {
+  for (const name of ['index.html', 'showcase.html']) {
+    const html = read(name);
+    assert.equal([...html.matchAll(/class="cat"/g)].length, 1, `cats in ${name}`);
+    const links = [...html.matchAll(/href="#(\w+)"/g)].map(([, id]) => id).filter(id => name === 'showcase.html' || id === 'main');
+    assert.ok(links.length);
+    for (const id of links) assert.ok(html.includes(`id="${id}"`), `#${id} in ${name}`);
+    // An address of a page must not also be an element, or the browser starts the Tab key there.
+    for (const view of ['requests', 'activity', 'rules', 'try']) assert.ok(!html.includes(`id="${view}"`), `${view} in ${name}`);
+  }
+  const study = read('showcase.html');
+  assert.match(study, /class="btn go" href="#cases">/);
+  assert.match(study, /href="https:\/\/github\.com\/christophervalle85\/mcp-approval-gateway"[^>]*>View source</);
+});
+
+test('on phones the menu is fixed to the bottom, with one column for each of its items', () => {
+  const css = read('base.css'), phone = css.slice(css.indexOf('@media (max-width: 820px)'));
+  const [, columns] = /\n  nav \{ position: fixed; inset: auto 0 0;[^}]*grid-template-columns: ([^;]+);/.exec(phone), html = read('index.html');
+  const items = html.slice(html.indexOf('<nav'), html.indexOf('</nav>')).match(/<a /g).length;
+  assert.equal(items, 5);
+  assert.equal(columns.split(' ').length, items);
+  assert.match(phone, /nav \{ grid-template-columns: repeat\(5, 1fr\); \}/);
+  // The end of the page, and anything reached with the Tab key, stays clear of it.
+  assert.match(phone, /\n  \.app \{[^}]*padding-bottom: 78px;/);
+  assert.match(phone, /html \{ scroll-padding-bottom: 96px; \}/);
+});
+
+test('both pages have the same menu in the same frame, and the case study is marked in its own', () => {
+  const frame = name => { const html = read(name); return html.slice(html.indexOf('<div class="app">'), html.indexOf('</nav>')); };
+  const [dashboard, study] = ['index.html', 'showcase.html'].map(frame);
+  assert.ok(dashboard.includes('<nav'));
+  assert.equal(study, dashboard.replaceAll('href="#', 'href="/#').replace('<a href="/showcase">', '<a href="/showcase" aria-current="page">'));
+  // The menu is placed by the shared styles alone, so it can't move from one page to the other.
+  for (const name of ['styles.css', 'showcase.css']) assert.doesNotMatch(read(name), /^\s*(nav|\.app|\.side|\.brand|\.badge)\b[^{]*\{/m, name);
+  assert.match(read('base.css'), /^nav \{/m);
 });

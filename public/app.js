@@ -2,7 +2,7 @@ import {
   AWAY, VIEWS, agentStatus, capitalize, catFor, chooseRows, clock, createOrder, demoSummary, filtersFor, groupRules,
   hasOlderRecords, headingFor, hiddenCharacters, hiddenWarning, incidentFor, isDeliberateClick, isOpen, lastResultSentence,
   lineCount, lineLabel, looksMarked, markHidden, mergeRequests, neededApproval, nextHealth, nextList, oldFinished, pausedNote, readCheck,
-  readList, resultOf, screenFor, secondsLeft, settleRequests, statusOf, stepsOf, titleOf, viewFromHash, visibleText, whyOf
+  readList, readPlace, resultOf, screenFor, secondsLeft, settleRequests, statusOf, stepsOf, titleOf, viewFromHash, visibleText, whyOf, writePlace
 } from './dashboard-model.mjs';
 import { startCat } from './cat.mjs';
 
@@ -148,7 +148,7 @@ async function loadRules() {
     if (!reply.ok || !Array.isArray(reply.data?.policies)) throw new Error('No rules in the reply.');
     renderRules(reply.data.policies);
   } catch {
-    if (!$('rules').querySelector('.group')) $('rules').replaceChildren(make('p', 'empty', 'The rules couldn’t be loaded. This page tries again when you come back to it.'));
+    if (!$('rule-list').querySelector('.group')) $('rule-list').replaceChildren(make('p', 'empty', 'The rules couldn’t be loaded. This page tries again when you come back to it.'));
   }
 }
 
@@ -197,6 +197,7 @@ function changeScreen() {
     text($('away-text'), away[1]);
   }
   $('checking').hidden = now !== 'checking';
+  $('foot').hidden = now === 'checking';
   $('failed').hidden = now !== 'failed';
   $('away').hidden = !away;
   showView();
@@ -727,7 +728,7 @@ let rulesShown = '';
 function renderRules(policies) {
   if (JSON.stringify(policies) === rulesShown) return;
   rulesShown = JSON.stringify(policies);
-  $('rules').replaceChildren(...groupRules(policies).map(({ title, rules }) => {
+  $('rule-list').replaceChildren(...groupRules(policies).map(({ title, rules }) => {
     const group = make('section', 'group'), list = make('ul');
     for (const { id, text: label } of rules) {
       const item = make('li', '', label);
@@ -753,7 +754,7 @@ async function describeDemo(result) {
     : `${total} requests sent: ${blocked} blocked and ${allowed} let through, of which ${errors} failed.`;
 }
 function showOutcome(node, bad) { node.classList.toggle('bad', bad); node.hidden = false; }
-/** One pass of the cat looking around. The demo can end within a moment, so the cat always finishes a pass. */
+/** One pass of the cat looking around. The demo can end within a moment, so the look goes on until a pass would end. */
 const LOOK = 3000;
 const looking = { since: 0, timer: 0 };
 function watchDemo() {
@@ -918,6 +919,19 @@ function tick() {
   if (ended) pollPending();
 }
 
+// Storage can be switched off; the page then starts afresh each time.
+const KEPT = 'gateway-place';
+function restorePlace() {
+  let saved = null;
+  try { saved = sessionStorage.getItem(KEPT); } catch { /* nothing kept */ }
+  const { prompt, ...choices } = readPlace(saved);
+  Object.assign(state, choices);
+  $('only-approvals').checked = choices.onlyApprovals;
+  if (prompt !== null) $('prompt').value = prompt;
+}
+addEventListener('pagehide', () => { try { sessionStorage.setItem(KEPT, writePlace(state, $('prompt').value)); } catch { /* not kept */ } });
+
+restorePlace();
 startCat();
 $('checking').hidden = false;
 showView();

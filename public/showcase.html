@@ -7,30 +7,40 @@
   <meta name="description" content="An engineering case study by Christopher Valle: deterministic tool policies, human approval, authenticated audit records, and a native macOS isolation prototype.">
   <title>MCP Approval Gateway · Christopher Valle · Engineering case study</title>
   <link rel="icon" type="image/svg+xml" href="/showcase-mark.svg">
+  <link rel="preload" href="/manrope-regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="/manrope-bold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/showcase.css">
   <script type="module" src="/showcase.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#cases">Skip to the cases</a>
-  <div class="hero">
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/showcase">MCP Approval Gateway</a>
-        <nav aria-label="Main navigation"><a href="#cases">Cases</a><a href="/">Dashboard</a><a href="https://github.com/christophervalle85/mcp-approval-gateway" target="_blank" rel="noopener noreferrer">View source</a></nav>
-      </header>
-      <div class="hero-grid" id="overview">
+  <a class="skip-link" href="#main">Skip to the page</a>
+  <div class="app">
+    <div class="side">
+      <div class="brand">MCP Approval Gateway</div>
+      <nav aria-label="Sections">
+        <a href="/#requests"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h10v13H5zM8 2.500h4V5H8zM7.500 11l2 2 3.500-4"/></svg>Requests<span class="badge" id="badge" hidden><span class="sr-only">, </span><span id="badge-count"></span><span class="sr-only"> waiting</span></span></a>
+        <a href="/#activity"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.1M3 10h.1M3 15h.1"/></svg>Activity</a>
+        <a href="/#rules"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.500l6.500 2.500v4.500c0 4-2.700 6.800-6.500 8-3.800-1.200-6.500-4-6.500-8V5z"/></svg>Rules</a>
+        <a href="/#try"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z"/></svg>Try it</a>
+        <a href="/showcase" aria-current="page"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.500C8 4 5.500 3.700 3 4v11.500c2.500-.3 5 0 7 1.500 2-1.500 4.500-1.800 7-1.500V4c-2.500-.3-5 0-7 1.500zM10 5.500V17"/></svg>Case study</a>
+      </nav>
+    </div>
+
+    <div class="content">
+    <main id="main" tabindex="-1">
+    <div class="hero">
+      <div class="wrap hero-grid" id="overview">
         <div class="copy">
           <h1>AI agents ask first.</h1>
           <p>A local gateway that checks the tool calls an AI agent sends through it, asks a person before a note is written, and keeps a record that shows if it was changed.</p>
-          <a class="btn go" href="#cases">Follow a request</a>
+          <div class="ways"><a class="btn go" href="#cases">Follow a request</a><a class="btn" href="https://github.com/christophervalle85/mcp-approval-gateway" target="_blank" rel="noopener noreferrer">View source</a></div>
         </div>
         <button type="button" class="cat" data-mood="watching" aria-label="Wave to the cat"></button>
       </div>
     </div>
-  </div>
 
-  <main class="wrap">
+    <div class="wrap">
     <div class="under-cat"><span>The gateway’s cat, on watch.</span><span class="cat-controls"><button type="button" data-cat="pause">Pause</button><button type="button" data-cat="hide">Hide</button></span></div>
 
     <section class="pick" id="cases" aria-labelledby="cases-title">
@@ -117,8 +127,11 @@
         <button class="btn" id="next-case" type="button">Next case</button>
       </footer>
     </article>
-  </main>
+    </div>
+    </main>
 
   <footer class="wrap site-footer"><span>MCP Approval Gateway, an engineering case study by Christopher Valle</span><a href="#overview">Back to top</a></footer>
+    </div>
+  </div>
 </body>
 </html>

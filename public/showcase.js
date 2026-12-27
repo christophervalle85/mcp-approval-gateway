@@ -1,8 +1,10 @@
 import { SCENARIOS, findScenario } from './showcase-scenarios.mjs';
 import { startCat } from './cat.mjs';
+import { startCount } from './menu.mjs';
 
-// Read-only public storytelling. No backend requests, approvals, audit writes or
-// native probes. All observable values originate in documented scenario fixtures.
+// Read-only public storytelling. The walkthrough makes no backend requests, approvals,
+// audit writes or native probes; only the menu asks how many requests are waiting.
+// All observable values originate in documented scenario fixtures.
 const $ = id => document.getElementById(id);
 const create = (tag, className, label) => {
   const element = document.createElement(tag);
@@ -218,6 +220,7 @@ window.addEventListener('popstate', () => {
 buildStageButtons();
 render();
 startCat();
+startCount();
 
 // A shared link opens at its case. Reload and Back keep the reader's own place.
 if (new URLSearchParams(window.location.search).has('case') &&

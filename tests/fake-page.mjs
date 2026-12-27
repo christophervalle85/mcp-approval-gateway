@@ -154,15 +154,16 @@ let opened = 0;
  * Open the dashboard. gateway(path, body) returns { status, body }, or throws for a broken
  * connection, or returns 'hang' to never answer. body may be a string that isn't JSON.
  * menu is the height of a menu fixed to the bottom of the window, as on phones.
+ * kept is what an earlier visit in the same tab left behind.
  * ends makes the page end after its last element, so it can only scroll that far.
  * A test that expects an error in the console sets page.expected to a pattern for each.
  */
-export async function openPage(t, gateway, { hash = '', height = 100000, menu = 0, ends = false, start = Date.parse('2026-12-26T10:00:00.000Z') } = {}) {
+export async function openPage(t, gateway, { hash = '', height = 100000, menu = 0, ends = false, kept = null, start = Date.parse('2026-12-26T10:00:00.000Z') } = {}) {
   const timers = new Map(), saved = [], windowListeners = {};
   let timerId = 0;
   const later = (task, ms = 0, every) => { timers.set(++timerId, { task, at: page.now + ms, every }); return timerId; };
   page = {
-    motion: { matches: false }, now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu, ends,
+    motion: { matches: false }, kept, now: 1000, scrollY: 0, hovered: null, writes: [], calls: [], errors: [], expected: [], height, menu, ends,
     time: () => start + page.now,
     scrollTo(y) { page.scrollY = Math.max(0, y); },
     /** Move the clock, running each timer in its turn. */
@@ -185,6 +186,8 @@ export async function openPage(t, gateway, { hash = '', height = 100000, menu = 
       node.dispatch('click', { detail });
       await settle();
     },
+    /** Go to another page. What was kept for the tab stays in page.kept. */
+    leave() { for (const listener of windowListeners.pagehide ?? []) listener({}); },
     resize() { for (const listener of windowListeners.resize ?? []) listener({}); },
     go(target) {
       if (page.location.hash === target) return;
@@ -211,7 +214,7 @@ export async function openPage(t, gateway, { hash = '', height = 100000, menu = 
   const globals = {
     document: page.document, location: page.location, addEventListener: listen, window: { addEventListener: listen },
     innerHeight: height, scrollTo: (_, y) => page.scrollTo(y), scrollBy: ({ top }) => page.scrollTo(page.scrollY + top),
-    getSelection: () => ({ isCollapsed: true, rangeCount: 0, focusNode: null }), localStorage: { getItem: () => '', setItem() {} }, matchMedia: () => page.motion,
+    getSelection: () => ({ isCollapsed: true, rangeCount: 0, focusNode: null }), localStorage: { getItem: () => '', setItem() {} }, sessionStorage: { getItem: () => page.kept, setItem(_, value) { page.kept = value; } }, matchMedia: () => page.motion,
     performance: { now: () => page.now },
     getComputedStyle: node => ({ position: node.tag === 'nav' && menu ? 'fixed' : 'static' }),
     Date: class extends RealDate {

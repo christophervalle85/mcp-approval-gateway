@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import {
   AWAY, agentStatus, catFor, chooseRows, clock, createOrder, demoSummary, filtersFor, groupRules, hasOlderRecords,
   headingFor, hiddenCharacters, hiddenWarning, incidentFor, isDeliberateClick, lineCount, looksMarked, markHidden, mergeRequests,
-  neededApproval, nextHealth, nextList, oldFinished, pausedNote, readCheck, readList, resultOf, screenFor, secondsLeft,
-  settleRequests, statusOf, stepsOf, titleOf, viewFromHash, visibleText, whyOf
+  neededApproval, nextHealth, nextList, oldFinished, pausedNote, readCheck, readList, readPlace, resultOf, screenFor, secondsLeft,
+  settleRequests, statusOf, stepsOf, titleOf, viewFromHash, visibleText, whyOf, writePlace
 } from '../public/dashboard-model.mjs';
 import { canWave, labelsFor, readChoice, writeChoice } from '../public/cat.mjs';
 import { ApprovalQueue } from '../src/approvals.mjs';
@@ -336,6 +336,13 @@ test('the heading and the cat follow the state, and the cat celebrates only an a
   assert.equal(mood([], 'failed'), 'alarm');
   assert.equal(mood([card('waiting')], 'unreachable'), 'still');
   assert.equal(mood([], 'unclear'), 'still');
+});
+
+test('what was chosen and typed is kept as it was, and anything unusable is ignored', () => {
+  assert.deepEqual(readPlace(writePlace({ filter: 'failed', onlyApprovals: true, detail: 1 }, 'Read "a"\n<b>')), { filter: 'failed', onlyApprovals: true, prompt: 'Read "a"\n<b>' });
+  assert.equal(readPlace(writePlace({ filter: 'all', onlyApprovals: false }, '')).prompt, '');
+  const fresh = { filter: 'all', onlyApprovals: false, prompt: null };
+  for (const saved of [null, '', 'no', 'null', '[]', '{"filter":"nope","onlyApprovals":"yes","prompt":3}', '{"filter":"constructor"}']) assert.deepEqual(readPlace(saved), fresh, String(saved));
 });
 
 test('the cat looks around during the demo only when nothing needs attention', () => {

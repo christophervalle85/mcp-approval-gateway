@@ -21,6 +21,7 @@ const publicFiles = {
   // Shared by the dashboard and the case study.
   '/base.css': ['base.css', 'text/css; charset=utf-8'],
   '/cat.mjs': ['cat.mjs', 'application/javascript; charset=utf-8'],
+  '/menu.mjs': ['menu.mjs', 'application/javascript; charset=utf-8'],
   '/gatekeeper-cat.png': ['gatekeeper-cat.png', 'image/png'],
   // Read-only portfolio case study; no tool execution or approval actions.
   '/showcase': ['showcase.html', 'text/html; charset=utf-8'],

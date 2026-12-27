@@ -311,6 +311,17 @@ export function nextList(previous, check) {
   const misses = missed(previous, check);
   return previous.state === 'ok' && misses < 2 ? { ...previous, misses } : { state: check.type, misses };
 }
+/** What was chosen and typed, kept while the tab is open so a visit to the case study doesn't lose it. */
+export const writePlace = ({ filter, onlyApprovals }, prompt) => JSON.stringify({ filter, onlyApprovals, prompt });
+export function readPlace(saved) {
+  let place;
+  try { place = JSON.parse(saved); } catch { /* nothing usable was kept */ }
+  return {
+    filter: filtersFor([]).some(({ key }) => key === place?.filter) ? place.filter : 'all',
+    onlyApprovals: place?.onlyApprovals === true,
+    prompt: typeof place?.prompt === 'string' ? place.prompt : null
+  };
+}
 /** What the page may show. The pages need both a passed check and a current list. */
 export function screenFor(health, list) {
   if (!['ok', 'checking'].includes(health.state)) return health.state;

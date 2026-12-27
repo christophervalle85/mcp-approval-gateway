@@ -590,3 +590,37 @@ test('a request and a failed check show at once, even while the demo runs', asyn
   assert.equal(catOf(page).dataset.mood, 'alarm');
   assert.equal(page.$('#cat-title').textContent, 'New requests are refused');
 });
+
+test('a visit to the case study keeps the Activity choices and what was typed', async t => {
+  const gateway = fakeGateway({ items: [record('one'), record('two', { decision: 'block', outcome: 'blocked', ruleId: 'DENY_SHELL' })] });
+  const first = await open(t, gateway, { hash: '#activity' });
+  assert.equal(first.$('#prompt').value, '', 'nothing was kept yet');
+  await first.click(first.$$('#filters button').find(node => node.textContent.startsWith('Blocked')));
+  const box = first.$('#only-approvals');
+  box.checked = true;
+  box.dispatch('change');
+  first.$('#prompt').value = 'Read notes.txt twice.';
+  first.leave();
+  const again = await open(t, gateway, { hash: '#activity', kept: first.kept });
+  assert.equal(again.$('#prompt').value, 'Read notes.txt twice.');
+  assert.match(again.$('#filters [aria-pressed=true]').textContent, /^Blocked/);
+  // The one blocked request needed no approval, so the ticked box leaves none.
+  assert.equal(again.$('#only-approvals').checked, true);
+  assert.equal(again.shown('[data-view=activity] tbody tr').length, 0);
+  again.$('#only-approvals').checked = false;
+  again.$('#only-approvals').dispatch('change');
+  assert.equal(again.shown('[data-view=activity] tbody tr').length, 1);
+});
+
+test('the page end waits for the first check, so it does not jump down when the page fills in', async t => {
+  const gateway = fakeGateway(), slow = [];
+  const answer = gateway.answer;
+  gateway.answer = (...args) => slow.length < 2 ? new Promise(resolve => slow.push(() => resolve(answer(...args)))) : answer(...args);
+  const page = await openPage(t, gateway.answer);
+  assert.ok(page.$('#checking').visible);
+  assert.ok(!page.$('#foot').visible);
+  for (const go of slow) go();
+  await page.advance(1000);
+  assert.ok(!page.$('#checking').visible);
+  assert.ok(page.$('#foot').visible);
+});
