@@ -83,6 +83,7 @@ const REASONS = Object.freeze({
   // The log uses one record for all three.
   APPROVAL_DENIED: 'Not approved: denied, expired or unavailable',
   MCP_CANCELLED: 'The agent cancelled it first',
+  MCP_WORKER_CLOSED: 'The notes worker had stopped, so it never ran',
   MCP_OUTCOME_UNKNOWN: 'No confirmation came back; it may have happened'
 });
 export function whyOf(item, waitingIds) {
@@ -106,6 +107,7 @@ function stepTitle(event) {
   if (event.decision === 'review') return 'Paused to ask for approval';
   if (event.ruleId === 'APPROVAL_DENIED') return 'Not approved';
   if (event.ruleId === 'MCP_CANCELLED') return 'Cancelled by the agent';
+  if (event.ruleId === 'MCP_WORKER_CLOSED') return 'The notes worker had stopped';
   if (event.decision === 'block') return 'Blocked by the rules';
   if (event.outcome === 'pending') return 'Allowed by the rules, about to run';
   if (event.ruleId === 'MCP_OUTCOME_UNKNOWN') return 'Started, but not confirmed';
@@ -214,6 +216,7 @@ function recordedPhase(card, record) {
   if (!record || record.decision === 'review') return null;
   if (record.decision === 'block') {
     if (record.ruleId === 'MCP_CANCELLED') return 'cancelled';
+    if (record.ruleId === 'MCP_WORKER_CLOSED') return 'stopped';
     if (card.phase === 'denied') return 'denied';
     return ranOut(card, record) ? 'expired' : 'closed';
   }
@@ -244,6 +247,7 @@ const RESULTS = Object.freeze({
   denied: ['no', 'You denied it. Nothing was created.'],
   expired: ['sim', 'This request expired. Nothing was created.'],
   cancelled: ['sim', 'The agent cancelled this request. Nothing was created.'],
+  stopped: ['sim', 'The notes worker stopped, so this never ran. Nothing was created. Restart the gateway before trying again.'],
   closed: ['sim', 'This request was closed without approval. Nothing was created.'],
   lost: ['sim', 'This request is no longer waiting. The log doesn’t show what happened.']
 });
@@ -390,6 +394,7 @@ const FINISHED = Object.freeze({
   denied: ['calm', 'Request denied', 'Nothing was created'],
   expired: ['calm', 'The request expired', 'Nothing was created'],
   cancelled: ['calm', 'The agent cancelled', 'Nothing was created'],
+  stopped: ['calm', 'The notes worker stopped', 'Nothing was created'],
   closed: ['calm', 'Closed, not approved', 'Nothing was created'],
   lost: ['calm', 'A request was closed', 'No result in the log yet']
 });

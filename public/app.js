@@ -469,7 +469,7 @@ function keepNoteHeight(view, height) {
 }
 function drawCard(view, card) {
   const open = isOpen(card), seconds = secondsLeft(card.request.expiresAt, Date.now());
-  const ended = { denied: 'Answered', expired: 'Ran out', closed: 'Closed', cancelled: 'Closed', lost: 'Closed', settling: 'Closed' };
+  const ended = { denied: 'Answered', expired: 'Ran out', closed: 'Closed', cancelled: 'Closed', stopped: 'Closed', lost: 'Closed', settling: 'Closed' };
   text(view.left, open ? clock(seconds) : ended[card.phase] ?? 'Answered');
   view.left.classList.toggle('low', open && seconds <= 30);
   text(view.heading, open ? 'Exactly what will be written' : 'What it asked to write');
