@@ -42,6 +42,10 @@ function validArgs(name,args) {
   return name === 'write_note' && Object.keys(args).length === 2 && typeof args.content === 'string';
 }
 
+const isToolResult = value => object(value) && Array.isArray(value.content) &&
+  value.content.every(part=>object(part)&&typeof part.type==='string'&&(part.type!=='text'||typeof part.text==='string')) &&
+  (value.isError===undefined || typeof value.isError==='boolean');
+
 // In-process experimentalLaunch is ONLY for the isolated macOS acceptance
 // harness. No CLI environment variable can enable it, and required mode never
 // uses it: there macOS starts only the verified signed worker. Remove before
@@ -197,10 +201,12 @@ export async function startGateway({ input=process.stdin, output=process.stdout,
             if(name==='write_note'&&error.notSent!==true)error.outcomeUnknown=true;
             throw error;
           }
-          if(!Array.isArray(response?.content)||response.isError) {
+          const readable=isToolResult(response);
+          if(!readable||response.isError) {
             const error=new Error('Downstream tool failed.');
-            if(name==='write_note' &&
-              response?._meta?.['dev.agentblackbox/outcomeUnknown']===true)
+            // A reply that can't be read doesn't say whether the note was written.
+            if(name==='write_note' && (!readable ||
+              response?._meta?.['dev.agentblackbox/outcomeUnknown']===true))
               error.outcomeUnknown=true;
             throw error;
           }
