@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -99,6 +99,63 @@ test('approval cannot overwrite an existing file or approve a blocked shell requ
     execute:()=>{ throw new Error('Executed shell'); },requestApproval:req=>queue.wait(req)});
   assert.equal(shell.event.ruleId,'DENY_SHELL');
   assert.equal(queue.list().length,0);
+}));
+
+const editLog = file => writeFileSync(file, readFileSync(file,'utf8').replace('test-agent','other-agent'));
+
+test('an approved write is refused if the audit log changed while it waited', () => fixture(async ctx => {
+  const queue=new ApprovalQueue();
+  const run=write(ctx,{path:'late.txt',content:'must not appear'},queue);
+  editLog(ctx.store.filename);
+  queue.finish(queue.list()[0].id,true);
+  await assert.rejects(run, error => {
+    assert.equal(error.message,'Audit log check failed after approval; the approved action was not run.');
+    assert.match(error.cause.message,/integrity failure/i);
+    return true;
+  });
+  assert.equal(existsSync(join(ctx.workspaceRoot,'late.txt')),false);
+}));
+
+test('an approved write is refused if an unfinished audit record appeared while it waited', () => fixture(async ctx => {
+  const queue=new ApprovalQueue();
+  const run=write(ctx,{path:'late.txt',content:'must not appear'},queue);
+  writeFileSync(ctx.store.pendingFile,'{}\n');
+  queue.finish(queue.list()[0].id,true);
+  await assert.rejects(run,/Audit log check failed after approval/);
+  assert.equal(existsSync(join(ctx.workspaceRoot,'late.txt')),false);
+}));
+
+test('a failed check after approval is not recorded as a tool that ran and failed', () => fixture(async ctx => {
+  const recorded=[]; let checks=0, executed=false;
+  const store={
+    verify(){ if (++checks===2) throw new Error('check failed once'); return {ok:true}; },
+    add(event){ recorded.push({...event}); return event; }
+  };
+  await assert.rejects(guardedToolCall({
+    tool:'file.write',args:{path:'late.txt',content:'x'},store,workspaceRoot:ctx.workspaceRoot,agentId:'a',runId:'r',
+    requestApproval:async()=>({approved:true}), execute:async()=>{ executed=true; return {}; }
+  }),/Audit log check failed after approval/);
+  assert.equal(executed,false);
+  assert.deepEqual(recorded.map(event=>event.decision),['review']);
+}));
+
+test('an agent run stopped by the check after approval reports no log details', () => fixture(async ctx => {
+  const agentClient={model:'mock:tools',status:async()=>({ready:true,reachable:true,model:'mock:tools'}),
+    chat:async()=>({role:'assistant',tool_calls:[{type:'function',function:{name:'write_note',arguments:{path:'late.txt',content:'must not appear'}}}]})};
+  const {server,approvalQueue}=createBlackBoxServer({dataFile:ctx.store.filename,workspaceRoot:ctx.workspaceRoot,agentClient});
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const base=`http://127.0.0.1:${server.address().port}`;
+  try {
+    const run=fetch(base+'/api/agent/run',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({prompt:'Write note'})});
+    const request=await eventually(()=>approvalQueue.list()[0]);
+    linkSync(ctx.store.filename,join(ctx.root,'second-name.jsonl'));
+    assert.throws(()=>ctx.store.verify(),error=>error.message.includes(ctx.root));
+    approvalQueue.finish(request.id,true);
+    const response=await run;
+    assert.equal(response.status,502);
+    assert.deepEqual(await response.json(),{error:'Audit log check failed after approval; the approved action was not run.'});
+    assert.equal(existsSync(join(ctx.workspaceRoot,'late.txt')),false);
+  } finally { await new Promise(resolve=>server.close(resolve)); }
 }));
 
 test('HTTP approval round-trip pauses agent, rejects CSRF, and only resumes after approval', () => fixture(async ctx => {

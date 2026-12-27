@@ -104,6 +104,14 @@ export async function guardedToolCall({ agentId, runId, tool, args, execute, sto
     return { event, result: null };
   }
 
+  if (policy.decision === 'review') {
+    // The log was last checked before the wait for a person, so check it again.
+    // Keep this outside the try below: the action has not run, so a failure here
+    // must not be recorded as a failed execution. Use a fixed message for callers.
+    try { store.verify(); }
+    catch (cause) { throw new Error('Audit log check failed after approval; the approved action was not run.', { cause }); }
+  }
+
   try {
     const result = await execute(reviewedArgs ?? args);
     // Completion and cancellation can race. Once dispatch began, a write

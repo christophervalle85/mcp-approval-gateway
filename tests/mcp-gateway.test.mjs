@@ -120,6 +120,18 @@ test('real downstream note creation waits for dashboard approval; denied and dup
   assert.match(readFileSync(dataFile,'utf8'),/APPROVAL_DENIED/);
 }));
 
+test('MCP refuses an approved write if the audit log changed while it waited',()=>fixture(async({client,controller,workspaceRoot,dataFile})=>{
+  await client.initialize();
+  const call=client.request('tools/call',{name:'write_note',arguments:{path:'late.txt',content:'must not appear'}});
+  const pending=await waitForApproval(controller);
+  writeFileSync(dataFile,readFileSync(dataFile,'utf8').replace('mcp-client','other-client'));
+  controller.approvalQueue.finish(pending.id,true);
+  const reply=await call.p;
+  assert.equal(reply.result.isError,true);
+  assert.equal(reply.result.content[0].text,'MCP gateway unavailable; request not authorized.');
+  assert.equal(existsSync(join(workspaceRoot,'late.txt')),false);
+}));
+
 test('MCP gate fails closed if approval controller is offline',()=>fixture(async({client,workspaceRoot})=>{
   await client.initialize();
   const answer=await client.request('tools/call',{name:'write_note',arguments:{path:'offline.txt',content:'no'}}).p;
